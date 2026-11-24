@@ -121,6 +121,8 @@ namespace Mesen.Config
 							}
 						}
 					}
+				} else if(t == typeof(string)) {
+					property.SetValue(instance, value);
 				} else if(t == typeof(bool)) {
 					if(bool.TryParse(value, out bool boolValue)) {
 						property.SetValue(instance, boolValue);
@@ -150,7 +152,8 @@ namespace Mesen.Config
 
 		public static bool ProcessSwitch(string switchArg)
 		{
-			Regex regex = new Regex("([a-z0-9_A-Z.]+)=([a-z0-9_A-Z.\\-]+)");
+			//The value is anything after the "=", so a string setting can take a path
+			Regex regex = new Regex("^([a-z0-9_A-Z.]+)=(.+)$");
 			Match match = regex.Match(switchArg);
 			if(match.Success) {
 				string[] switchPath = match.Groups[1].Value.Split(".");

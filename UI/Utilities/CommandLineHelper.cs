@@ -92,7 +92,8 @@ public class CommandLineHelper
 								TestRunnerTimeout = timeout;
 							}
 						} else {
-							if(!ConfigManager.ProcessSwitch(switchArg)) {
+							//Not lowercased: a string setting's value (a path) keeps its case
+							if(!ConfigManager.ProcessSwitch(ConvertArg(arg))) {
 								_errorMessages.Add(ResourceHelper.GetMessage("InvalidArgument", arg));
 							}
 						}
