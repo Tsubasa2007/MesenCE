@@ -757,8 +757,9 @@ struct NesConfig
 	//The learning machines' floppies, as if their write-protect tab were open: the drive says
 	//so to the program and takes nothing written. Changed while running, like moving the tab
 	bool FloppyWriteProtected = true;
-	//The 八通 BT-686's main board, taken at power-on
-	Bt686Board Bt686Board = Bt686Board::Later;
+	//The 八通 BT-686's main board, taken at power-on (the type named from the global scope:
+	//gcc refuses a member that changes what an unqualified name means in its class)
+	::Bt686Board Bt686Board = ::Bt686Board::Later;
 	VsDualOutputOption VsDualVideoOutput = VsDualOutputOption::Both;
 	VsDualOutputOption VsDualAudioOutput = VsDualOutputOption::Both;
 
