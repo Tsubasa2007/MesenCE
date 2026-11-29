@@ -98,6 +98,7 @@ public:
 	string GetInsertedDiskPath();
 	bool IsBbkGame();
 	bool HasSuborFloppy();
+	bool HasPec9588Floppy();
 	bool IsTapeCard();
 	bool IsBt686();
 	//The BT-686's main board: -1 for another machine, else bit 0 = the older board (Earlier),

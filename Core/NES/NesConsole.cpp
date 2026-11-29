@@ -490,6 +490,8 @@ string NesConsole::GetInsertedDiskPath()
 		return subor->GetCurrentDiskFilename();
 	} else if(HuatongBt686* bt686 = dynamic_cast<HuatongBt686*>(_mapper.get())) {
 		return bt686->GetCurrentDiskFilename();
+	} else if(DongdaPec586* pec = dynamic_cast<DongdaPec586*>(_mapper.get()); pec && pec->HasFloppyDrive()) {
+		return pec->GetCurrentDiskFilename();
 	} else if(PlqAvCard* card = dynamic_cast<PlqAvCard*>(_mapper.get())) {
 		return card->GetCurrentTapeFilename();
 	}
@@ -520,6 +522,8 @@ vector<string> NesConsole::GetBbkDiskList(int32_t& currentIndex)
 		paths = subor->GetDiskFileList();
 	} else if(HuatongBt686* bt686 = dynamic_cast<HuatongBt686*>(_mapper.get())) {
 		paths = bt686->GetDiskFileList();
+	} else if(DongdaPec586* pec = dynamic_cast<DongdaPec586*>(_mapper.get()); pec && pec->HasFloppyDrive()) {
+		paths = pec->GetDiskFileList();
 	} else if(PlqAvCard* card = dynamic_cast<PlqAvCard*>(_mapper.get())) {
 		//The cassette cards' tapes go in the same list
 		paths = card->GetTapeFileList();
@@ -959,14 +963,20 @@ void NesConsole::EndVideoPlayback(bool completed)
 
 bool NesConsole::IsBbkGame()
 {
-	//Also true for the SB-2000, the YuXing machines, the Doctor PC jr. and the LingTong machines,
-	//which reuse the same media-swap UI
+	//Also true for the SB-2000, the YuXing machines, the Doctor PC jr., the LingTong machines and
+	//the PEC-9588, which reuse the same media-swap UI
 	//(but not the UM6578 game cartridges that share the SB-2000's mapper)
 	Sb2kMapper* sb2k = dynamic_cast<Sb2kMapper*>(_mapper.get());
 	return dynamic_cast<BbkMapper*>(_mapper.get()) != nullptr || (sb2k && !sb2k->IsUm6578Cart()) ||
 		dynamic_cast<YuxingMapper*>(_mapper.get()) != nullptr || dynamic_cast<DrPcJrMapper*>(_mapper.get()) != nullptr ||
 		dynamic_cast<LingTongMapper*>(_mapper.get()) != nullptr || dynamic_cast<HuatongBt686*>(_mapper.get()) != nullptr ||
-		HasSuborFloppy() || IsTapeCard();
+		HasSuborFloppy() || HasPec9588Floppy() || IsTapeCard();
+}
+
+bool NesConsole::HasPec9588Floppy()
+{
+	DongdaPec586* pec = dynamic_cast<DongdaPec586*>(_mapper.get());
+	return pec && pec->HasFloppyDrive();
 }
 
 bool NesConsole::IsBt686()
@@ -1051,6 +1061,9 @@ ShortcutState NesConsole::IsShortcutAllowed(EmulatorShortcut shortcut, uint32_t 
 				}
 				if(HuatongBt686* bt686 = dynamic_cast<HuatongBt686*>(_mapper.get())) {
 					return (ShortcutState)(shortcutParam < bt686->GetDiskCount());
+				}
+				if(DongdaPec586* pec = dynamic_cast<DongdaPec586*>(_mapper.get()); pec && pec->HasFloppyDrive()) {
+					return (ShortcutState)(shortcutParam < pec->GetDiskCount());
 				}
 				if(PlqAvCard* card = dynamic_cast<PlqAvCard*>(_mapper.get())) {
 					return (ShortcutState)(shortcutParam < card->GetTapeCount());

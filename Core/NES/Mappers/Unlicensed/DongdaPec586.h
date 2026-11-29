@@ -8,6 +8,9 @@
 #include "NES/NesMemoryManager.h"
 #include "NES/Input/PecKeyMatrix.h"
 #include "NES/Input/ZechengKeyMatrix.h"
+#include "NES/Mappers/CardSlots.h"
+#include "NES/Mappers/Unlicensed/AppleDiskII.h"
+#include "Shared/NotificationManager.h"
 #include "Shared/MessageManager.h"
 #include "Utilities/ArchiveReader.h"
 #include "Utilities/CRC32.h"
@@ -35,12 +38,16 @@
 //$5300 (PEC-586/686F) and $5500 (PEC-9588) bit 2 is the cassette input, $5100 bit 0 its
 //output and the printer strobe, $5200 the printer data; none of them are connected here.
 //Reads of the block return the protection chip's bits (see below).
+//A PEC-9588 system card (the same 512KB on a plug-in card, dumped from one) has the cassette on
+//$4016 instead: bit 2 of a read is the input, and the output toggles a bit of $4016 writes, with the
+//tape routines' delays shortened to match; it banks and reads its keyboard as the cartridge does.
 //The PEC-9588's floppy drive is an Apple II Disk II controller at $5600 + slot*16 (the BIOS uses
-//slot 1, $5610-$561F). No drive is emulated, but the data latch ($56xC) reads like an empty
-//drive's: while the motor runs ($56x9 on, $56x8 off) the read amplifier picks up noise, so bytes
-//keep arriving and the disk code runs out its byte count looking for an address field and reports
-//an error, instead of waiting forever. With the motor off the latch holds still, which is how the
-//same code tells that a drive has stopped spinning.
+//slot 1, $5610-$561F; see AppleDiskII). Its DOS is DOS 3.3's code with its own disk: 14 sectors a
+//track in 6-and-2 (its RWTS's interleave at $BEB8), 41 tracks formatted (0-40) - so an image is
+//41 x 14 x 256 = 146,944 bytes, the sectors in the DOS's order (.dsk; 35-40 tracks are taken
+//too). Disks come as on the BT-686: "<rom name>.dsk" beside the ROM or in the disk folder at the
+//first look at the drive, or from the Game menu out of that folder; written back when the motor
+//stops, as the DOS stops it after each command. With no disk in, a running drive reads noise.
 //
 //Bitmap mode: the background is 1 bit per pixel. A tile in an even nametable column takes its
 //first plane, one in an odd column its second, for both colour bits; and the pattern table
@@ -61,9 +68,13 @@
 //an empty slot reads as floating bus. A plain card (one 27C512) wires bit 0 alone, so the bank
 //wraps at the card's size; a 128KB card with its own decoder (a 24-pin chip, markings ground off)
 //shows $33 as $32, so a bank past the end of a file that is not a power of two reads as the last
-//one. The cards are files next to the ROM, <rom>.slot2.bin and <rom>.slot3.bin, or in the ROM's
-//archive, any other file there whose name starts with "slot2" or "slot3" (one archive per set of
-//cards; a card's extension should not be a ROM type, or opening the archive asks which to load).
+//one. The cards are files of their own, one card each, put in from the Game menu out of the
+//cards in the opened file's folder (see CardSlots): opening a character card (the main ROM, which
+//sits in slot 1) leaves slots 2 and 3 empty, opening a card puts it in its slot on a character card
+//found beside it (the T1037 if there is one: the same software, unprotected, so a card starts a
+//second sooner).
+//Older files still work: <rom>.slot2.bin / <rom>.slot3.bin next to the ROM, or any other file in
+//the ROM's archive whose name starts with "slot2" or "slot3", fill the slots at the first power-on.
 //The rest is the boot code's own: it finds a 16-byte header through the card's vectors, checks the
 //card against a checksum kept in its $FFFE/$FFFF, copies a page of start-up code into RAM and the
 //title characters into the pattern table, and jumps to the code. (The PEC-586's copy of that code
@@ -99,7 +110,7 @@
 //
 //A third learning cartridge with the same keyboard (BIT Corp. 1989 inside as well) comes as mapper
 //170, but banks as the PEC-586/686F do: its reset code is in the upper 256KB's swapped window.
-class DongdaPec586 : public BaseMapper
+class DongdaPec586 : public BaseMapper, public ICardSlotMachine
 {
 public:
 	static bool IsZechengCart(uint32_t prgCrc)
@@ -113,7 +124,11 @@ public:
 	}
 
 private:
-	static constexpr uint32_t Crc9588 = 0xFE31765B;
+	//The PEC-9588 cartridge and the system card (see the header)
+	static bool Is9588(uint32_t prgCrc)
+	{
+		return prgCrc == 0xFE31765B || prgCrc == 0x8E6B53DA;
+	}
 
 	//PEC-9388 main ROMs, with and without the protected loader: their CPU's LXA constant (see the header)
 	static bool Is9388(uint32_t prgCrc)
@@ -161,17 +176,84 @@ private:
 	bool _is9588 = false;
 	uint8_t _regs[8] = {};
 
-	//Noise an empty floppy drive's data latch reads back (PEC-9588), from a 16-bit LFSR, and
-	//whether the drive motor is on
-	uint16_t _diskNoise = 0xACE1;
-	bool _diskMotorOn = false;
-
-	//Any access to a Disk II soft switch flips it, read or write
-	void AccessDiskSwitch(uint16_t addr)
+	//The PEC-9588's floppy drive (see the header)
+	static AppleDiskII::Geometry DiskGeometry()
 	{
-		switch(addr & 0x0F) {
-			case 0x08: _diskMotorOn = false; break;
-			case 0x09: _diskMotorOn = true; break;
+		AppleDiskII::Geometry g;
+		g.Sectors = 14;
+		const uint8_t interleave[14] = { 0x0, 0xB, 0x9, 0x7, 0x5, 0x3, 0x1, 0xC, 0xA, 0x8, 0x6, 0x4, 0x2, 0xD };
+		memcpy(g.Interleave, interleave, sizeof(interleave));
+		g.MinTracks = 35;
+		g.MaxTracks = 41;
+		//The Apple II's density with 14 sectors where it has 16: its first try at a track, with 40
+		//sync bytes between sectors, just overruns the 128 it starts with, as DOS 3.3 means it to
+		g.TrackNibbles = 6656 * 14 / 16;
+		return g;
+	}
+	AppleDiskII _disk = AppleDiskII(DiskGeometry());
+	bool _diskChecked = false;
+	//A power cycle recreates the mapper, so the disk in the drive is remembered here and put back,
+	//scoped to the ROM it was put in under
+	inline static string _persistedDiskRom;
+	inline static string _persistedDiskPath;
+
+	class DiskSwapListener final : public INotificationListener
+	{
+	private:
+		DongdaPec586* _mapper;
+
+	public:
+		DiskSwapListener(DongdaPec586* mapper) : _mapper(mapper) {}
+
+		void ProcessNotification(ConsoleNotificationType type, void* parameter) override
+		{
+			if(type == ConsoleNotificationType::ExecuteShortcut && _mapper->_is9588) {
+				ExecuteShortcutParams* params = (ExecuteShortcutParams*)parameter;
+				switch(params->Shortcut) {
+					case EmulatorShortcut::FdsEjectDisk: _mapper->EjectDisk(); break;
+					case EmulatorShortcut::FdsInsertNextDisk: _mapper->InsertNextDisk(); break;
+					case EmulatorShortcut::FdsInsertDiskNumber: _mapper->InsertDisk(params->Param); break;
+					default: break;
+				}
+			}
+		}
+	};
+	shared_ptr<DiskSwapListener> _swapListener;
+
+	string GetConfiguredDiskFolder()
+	{
+		const char* folder = _console->GetNesConfig().BbkDiskFolder;
+		return folder[0] ? string(folder) : string();
+	}
+
+	//The disk at the first look at the drive, once the ROM's path is known: the one left in by the
+	//last session, else "<rom name>.dsk" beside the ROM or in the disk folder
+	void CheckForDiskImage()
+	{
+		if(_diskChecked) {
+			return;
+		}
+		_diskChecked = true;
+
+		string romPath = _emu->GetRomInfo().RomFile.GetFilePath();
+		if(_persistedDiskRom == romPath && !_persistedDiskPath.empty() && _disk.LoadDiskImage(_persistedDiskPath)) {
+			MessageManager::Log("[PEC-9588] Re-mounted disk image: " + _persistedDiskPath);
+			return;
+		}
+		string baseName = FolderUtilities::GetFilename(romPath, false);
+		vector<string> folders = { FolderUtilities::GetFolderName(romPath) };
+		string configured = GetConfiguredDiskFolder();
+		if(!configured.empty() && configured != folders[0]) {
+			folders.push_back(configured);
+		}
+		for(string& folder : folders) {
+			for(string ext : { ".dsk", ".DSK" }) {
+				string diskPath = FolderUtilities::CombinePath(folder, baseName + ext);
+				if(ifstream(diskPath, ios::in | ios::binary) && _disk.LoadDiskImage(diskPath)) {
+					MessageManager::Log("[PEC-9588] Mounted disk image: " + diskPath);
+					return;
+				}
+			}
 		}
 	}
 
@@ -182,65 +264,17 @@ private:
 	uint8_t _kbdColumn = 0;
 	uint8_t _kbdLast = 0;
 
-	//The slot cards' ROMs, slots 2 and 3, looked for the first time a slot is picked or a state is
-	//saved or loaded (the ROM's path is not known yet while the mapper initializes)
-	vector<uint8_t> _cards[2];
-	uint32_t _cardCrcs[2] = {};
-	bool _cardsChecked = false;
+	//The PEC-9388's card slots 2 and 3 (see CardSlotSet), and the main ROM's CRC32 - the opened
+	//file's, or the character card's under a card opened on its own
+	CardSlotSet _cardSet;
+	bool _hasCardSlots = false;
+	uint32_t _mainCrc = 0;
+	bool _mainCrcSet = false;
 
 	//The slot of the card in $8000-$FFFF, if any (2 or 3, 0 = none)
 	uint8_t _cardSlot = 0;
 
 	NesControlManager* NesControls() { return (NesControlManager*)_console->GetControlManager(); }
-
-	//The card for a slot from the ROM's archive: the first other file whose name starts with the slot
-	static bool ReadArchiveCard(ArchiveReader& reader, const string& romName, int slot, vector<uint8_t>& data, string& name)
-	{
-		string tag = "slot" + std::to_string(slot);
-		for(string& file : reader.GetFileList()) {
-			string lcName = FolderUtilities::GetFilename(file, true).substr(0, tag.size());
-			std::transform(lcName.begin(), lcName.end(), lcName.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-			if(file != romName && lcName == tag) {
-				name = file;
-				return reader.ExtractFile(file, data);
-			}
-		}
-		return false;
-	}
-
-	void LoadCards()
-	{
-		_cardsChecked = true;
-		VirtualFile& romFile = _emu->GetRomInfo().RomFile;
-		string romPath = romFile.GetFilePath();
-		unique_ptr<ArchiveReader> reader = romFile.IsArchive() ? ArchiveReader::GetReader(romPath) : nullptr;
-		string folder = FolderUtilities::GetFolderName(romPath);
-		string baseName = FolderUtilities::GetFilename(romPath, false);
-		for(int i = 0; i < 2; i++) {
-			vector<uint8_t> data;
-			string path;
-			if(reader) {
-				if(!ReadArchiveCard(*reader, romFile.GetFileName(), i + 2, data, path)) {
-					continue;
-				}
-			} else {
-				path = FolderUtilities::CombinePath(folder, baseName + ".slot" + std::to_string(i + 2) + ".bin");
-				ifstream file(path, ios::in | ios::binary);
-				if(!file) {
-					continue;
-				}
-				data.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-			}
-			if(data.size() < 0x8000) {
-				MessageManager::Log("[PEC] Slot card smaller than 32KB, ignored: " + path);
-				continue;
-			}
-			data.resize((data.size() + 0x7FFF) & ~0x7FFF, 0xFF);
-			_cards[i] = std::move(data);
-			_cardCrcs[i] = CRC32::GetCRC(_cards[i]);
-			MessageManager::Log("[PEC] Slot " + std::to_string(i + 2) + " card: " + path);
-		}
-	}
 
 	//Gives $8000-$FFFF to a slot card when the $5000 value picks one
 	bool MapCard(uint8_t reg)
@@ -249,14 +283,11 @@ private:
 		if(!(reg & 0x10) || (slot != 1 && slot != 2)) {
 			return false;
 		}
-		if(!_cardsChecked) {
-			LoadCards();
-		}
-		if(_cards[slot - 1].empty()) {
+		vector<uint8_t>& card = _cardSet.Slots[slot - 1].Rom;
+		if(_cardSet.Slots[slot - 1].Kind != CardSlots::SlotKind::Card || card.empty()) {
 			return false;
 		}
 
-		vector<uint8_t>& card = _cards[slot - 1];
 		uint32_t banks = (uint32_t)card.size() / 0x8000;
 		uint32_t bank = reg & 0x07;
 		bank = (banks & (banks - 1)) == 0 ? (bank & (banks - 1)) : std::min(bank, banks - 1);
@@ -332,15 +363,30 @@ protected:
 
 	void InitMapper() override
 	{
-		_is9588 = _romInfo.Hash.PrgCrc32 == Crc9588;
-		_zecheng = IsZechengCart(_romInfo.Hash.PrgCrc32);
-		_zechengKeyboard = HasZechengKeyboard(_romInfo.Hash.PrgCrc32);
-		if(Is9388(_romInfo.Hash.PrgCrc32)) {
+		uint32_t crc = _mainCrcSet ? _mainCrc : _romInfo.Hash.PrgCrc32;
+		_is9588 = Is9588(crc);
+		_zecheng = IsZechengCart(crc);
+		_zechengKeyboard = HasZechengKeyboard(crc);
+		_hasCardSlots = Is9388(crc);
+		if(_hasCardSlots) {
 			_console->GetCpu()->SetLxaMagic(0xEE);
+			for(int slot : _cardSet.PowerOn()) {
+				MessageManager::DisplayMessage("PEC", "The card in slot " + std::to_string(slot + 2) + " could not be read: " + CardSlots::DisplayPath(CardSlots::Remembered.Paths[slot]));
+			}
 		}
 
 		AddRegisterRange(0x4016, 0x4016, MemoryOperation::Write);
 		AddRegisterRange(0x4017, 0x4017, MemoryOperation::Read);
+
+		if(_is9588) {
+			//Floppy writes follow the machine's write-protect setting (NesConfig::FloppyWriteProtected)
+			_disk.SetWriteProtectSource(&_console->GetNesConfig().FloppyWriteProtected);
+			_diskChecked = false;
+			if(!_swapListener) {
+				_swapListener.reset(new DiskSwapListener(this));
+				_emu->GetNotificationManager()->RegisterNotificationListener(_swapListener);
+			}
+		}
 
 		SetCpuMemoryMapping(0x6000, 0x7FFF, 0, PrgMemoryType::WorkRam);
 		SelectChrPage(0, 0);
@@ -355,6 +401,10 @@ protected:
 		//loader filled); their way back to the machine is $5000 = 0 and JMP ($FFFC). The PEC-9588
 		//loads nothing: its menu picks slot 2/3 with the same values, checks for $16 at the card's
 		//$FFF9 and jumps through the card's reset vector, or restarts the machine
+		//The cards chosen since the last reset go in now
+		if(_hasCardSlots) {
+			_cardSet.ApplyPending();
+		}
 		uint8_t keepCard = softReset && _cardSlot != 0 && !_is9588 ? _regs[0] : 0;
 		memset(_regs, 0, sizeof(_regs));
 		_regs[0] = keepCard;
@@ -362,6 +412,7 @@ protected:
 		_kbdColumn = 0;
 		_kbdLast = 0;
 		_kbdArmed = false;
+		_disk.Reset();
 		if(!softReset) {
 			_chipStep = 0;
 			_chipAnswer = 0;
@@ -388,17 +439,8 @@ protected:
 	uint8_t ReadRegister(uint16_t addr) override
 	{
 		if(_is9588 && (addr & 0xFF00) == 0x5600) {
-			AccessDiskSwitch(addr);
-			if((addr & 0x0F) == 0x0C) {
-				//Disk II data latch with no disk: while the motor runs, a fresh noise byte every
-				//read with bit 7 set like any byte the shift register has finished assembling
-				if(_diskMotorOn) {
-					for(int i = 0; i < 8; i++) {
-						_diskNoise = (_diskNoise >> 1) ^ (-(int16_t)(_diskNoise & 1) & 0xB400);
-					}
-				}
-				return (uint8_t)_diskNoise | 0x80;
-			}
+			CheckForDiskImage();
+			return _disk.Read(addr);
 		}
 		if(addr == 0x4017) {
 			Sb2kKeyboard* kbd = NesControls()->GetControlDevice<Sb2kKeyboard>().get();
@@ -429,7 +471,9 @@ protected:
 		}
 
 		if(_is9588 && (addr & 0xFF00) == 0x5600) {
-			AccessDiskSwitch(addr);
+			CheckForDiskImage();
+			_disk.Write(addr, value);
+			return;
 		}
 
 		switch((addr >> 8) & 0x07) {
@@ -445,8 +489,7 @@ protected:
 		BaseMapper::Serialize(s);
 		SVArray(_regs, 8);
 		SV(_ntAddr);
-		SV(_diskNoise);
-		SV(_diskMotorOn);
+		SV(_disk);
 		SV(_kbdRow);
 		SV(_kbdColumn);
 		SV(_kbdLast);
@@ -457,21 +500,265 @@ protected:
 		SV(_chipBit5);
 
 		//Which cards the state was made with (0 = no card, or a state from before this was kept)
-		if(!_cardsChecked) {
-			LoadCards();
-		}
-		uint32_t cardCrcs[2] = { _cardCrcs[0], _cardCrcs[1] };
+		uint32_t cardCrcs[2] = { _cardSet.Slots[0].Crc, _cardSet.Slots[1].Crc };
 		if(!s.IsSaving()) {
 			cardCrcs[0] = cardCrcs[1] = 0;
 		}
 		SVArray(cardCrcs, 2);
 		if(!s.IsSaving()) {
 			for(int i = 0; i < 2; i++) {
-				if(cardCrcs[i] != 0 && cardCrcs[i] != _cardCrcs[i]) {
+				if(cardCrcs[i] != 0 && cardCrcs[i] != _cardSet.Slots[i].Crc) {
 					MessageManager::DisplayMessage("PEC", "Save state made with a different card in slot " + std::to_string(i + 2));
 				}
 			}
 			UpdateState();
 		}
+	}
+
+	//The PEC-9388's cards known by their CRC32, each with the slot it was dumped from: two editor
+	//cards in slot 2 (the older 96KB, the first three of its four banks, and its 128KB successor),
+	//a lesson card and a knowledge card in slot 3 (the knowledge card has no loader header, and no
+	//menu entry starts it)
+	struct KnownCard
+	{
+		uint32_t Crc;
+		int Slot;
+	};
+	static constexpr KnownCard KnownCards[] = {
+		{ 0xD80550AE, 0 }, { 0xB16E4F14, 0 }, { 0x875BF4A7, 1 }, { 0x2BCD4E88, 1 }
+	};
+	static constexpr uint32_t T1037Crc = 0xA385B194;
+
+	static const KnownCard* FindCard(uint32_t crc)
+	{
+		for(const KnownCard& card : KnownCards) {
+			if(card.Crc == crc) {
+				return &card;
+			}
+		}
+		return nullptr;
+	}
+
+	static CardSlots::FileRole Classify(vector<uint8_t>& prg, bool& exact)
+	{
+		uint32_t crc = CRC32::GetCRC(prg.data(), prg.size());
+		exact = true;
+		if(Is9388(crc)) {
+			return CardSlots::FileRole::MainRom;
+		}
+		return FindCard(crc) ? CardSlots::FileRole::Card : CardSlots::FileRole::None;
+	}
+
+	//A card reads in whole 32KB banks: a short one is filled out with $FF (see MapCard)
+	static void PadCard(CardSlots::Slot& slot)
+	{
+		slot.Rom.resize((slot.Rom.size() + 0x7FFF) & ~0x7FFF, 0xFF);
+	}
+
+	//An older file's cards: in the ROM's archive, the first other file whose name starts with the
+	//slot; else <rom>.slot2.bin / <rom>.slot3.bin next to it
+	static void ReadOlderCards(VirtualFile& romFile, CardSlots::Slot slots[2])
+	{
+		string romPath = romFile.GetFilePath();
+		unique_ptr<ArchiveReader> reader = romFile.IsArchive() ? ArchiveReader::GetReader(romPath) : nullptr;
+		for(int i = 0; i < 2; i++) {
+			string tag = "slot" + std::to_string(i + 2);
+			string path;
+			if(reader) {
+				for(string& file : reader->GetFileList()) {
+					string lcName = FolderUtilities::GetFilename(file, true).substr(0, tag.size());
+					std::transform(lcName.begin(), lcName.end(), lcName.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+					if(file != romFile.GetFileName() && lcName == tag) {
+						path = romPath + "\x1" + file;
+						break;
+					}
+				}
+			} else {
+				path = FolderUtilities::CombinePath(FolderUtilities::GetFolderName(romPath), FolderUtilities::GetFilename(romPath, false) + "." + tag + ".bin");
+				if(!ifstream(path, ios::in | ios::binary)) {
+					path.clear();
+				}
+			}
+			vector<uint8_t> data;
+			if(path.empty() || !CardSlots::ReadPrg(path, data)) {
+				continue;
+			}
+			if(data.size() < 0x8000) {
+				MessageManager::Log("[PEC] Slot card smaller than 32KB, ignored: " + CardSlots::DisplayPath(path));
+				continue;
+			}
+			slots[i].Kind = CardSlots::SlotKind::Card;
+			slots[i].Crc = CRC32::GetCRC(data.data(), data.size());
+			slots[i].Path = path;
+			slots[i].Rom = std::move(data);
+			MessageManager::Log("[PEC] Slot " + std::to_string(i + 2) + " card: " + CardSlots::DisplayPath(path));
+		}
+	}
+
+public:
+	DongdaPec586()
+	{
+		_cardSet.Machine = "pec9388";
+		_cardSet.Classify = Classify;
+		_cardSet.Prepare = PadCard;
+	}
+
+	struct Layout
+	{
+		CardSlots::Slot Slots[2];
+		string RomPath;
+		uint32_t MainCrc = 0;
+	};
+
+	enum class AssembleResult { NotPec9388, Ready, Failed };
+
+	//The PEC-9388 put together before the mapper is built: a character card opened is the machine
+	//with its card slots empty (or as an older file has them); a card opened goes in its slot on a
+	//character card from the card's folder, the folder above or Mesen's own - the T1037 if there is
+	//one. Other PEC files are left as they are.
+	static AssembleResult Assemble(VirtualFile& romFile, RomData& romData, Layout& layout)
+	{
+		uint32_t crc = romData.Info.Hash.PrgCrc32;
+		layout.RomPath = romFile.GetFilePath();
+		if(Is9388(crc)) {
+			layout.MainCrc = crc;
+			ReadOlderCards(romFile, layout.Slots);
+			return AssembleResult::Ready;
+		}
+		const KnownCard* card = FindCard(crc);
+		if(!card) {
+			return AssembleResult::NotPec9388;
+		}
+
+		vector<uint8_t> mainRom;
+		string romFolder = FolderUtilities::GetFolderName(layout.RomPath);
+		for(string& folder : CardSlots::MainRomFolders(romFolder)) {
+			CardSlots::FolderScan scan = CardSlots::ScanFolder(folder, "pec9388", Classify);
+			string chosen;
+			for(string& path : scan.MainRoms) {
+				vector<uint8_t> prg;
+				if(CardSlots::ReadPrg(path, prg) && (chosen.empty() || CRC32::GetCRC(prg.data(), prg.size()) == T1037Crc)) {
+					chosen = path;
+					mainRom = std::move(prg);
+				}
+			}
+			if(!mainRom.empty()) {
+				MessageManager::Log("[PEC] Main ROM: " + CardSlots::DisplayPath(chosen));
+				break;
+			}
+		}
+		if(mainRom.empty()) {
+			MessageManager::DisplayMessage("PEC", "No PEC-9388 main ROM (character card) beside the card: " + romFolder);
+			return AssembleResult::Failed;
+		}
+
+		CardSlots::Slot& slot = layout.Slots[card->Slot];
+		slot.Kind = CardSlots::SlotKind::Card;
+		slot.Crc = crc;
+		slot.Path = layout.RomPath;
+		slot.Rom = romData.PrgRom;
+		layout.MainCrc = CRC32::GetCRC(mainRom.data(), mainRom.size());
+		romData.PrgRom = std::move(mainRom);
+		return AssembleResult::Ready;
+	}
+
+	void SetLayout(Layout& layout)
+	{
+		for(int i = 0; i < 2; i++) {
+			_cardSet.Initial[i] = std::move(layout.Slots[i]);
+		}
+		_cardSet.RomPath = layout.RomPath;
+		_mainCrc = layout.MainCrc;
+		_mainCrcSet = true;
+	}
+
+	vector<string> GetSlotMenu() override
+	{
+		return _hasCardSlots ? _cardSet.Menu() : vector<string>();
+	}
+
+	//A card for a slot from the menu, in at the next reset
+	void ChooseSlot(int slot, int choice) override
+	{
+		if(!_hasCardSlots || slot < 0 || slot > 1) {
+			return;
+		}
+		CardSlots::Slot chosen;
+		string error = _cardSet.ReadChoice(choice, chosen);
+		if(!error.empty()) {
+			MessageManager::DisplayMessage("PEC", error);
+			return;
+		}
+		auto lock = _emu->AcquireLock();
+		_cardSet.Choose(slot, std::move(chosen));
+		MessageManager::DisplayMessage("PEC", "Slot " + std::to_string(slot + 2) + ": in at the next reset.");
+	}
+
+	//The PEC-9588's floppy drive, through the same disk menu as the other learning machines
+	bool HasFloppyDrive() { return _is9588; }
+
+	void SaveBattery() override
+	{
+		BaseMapper::SaveBattery();
+		_disk.SaveDiskImage();
+	}
+
+	vector<string> GetDiskFileList()
+	{
+		string folder = GetConfiguredDiskFolder();
+		if(folder.empty()) {
+			folder = FolderUtilities::GetFolderName(_emu->GetRomInfo().RomFile.GetFilePath());
+		}
+		vector<string> files = FolderUtilities::GetFilesInFolder(folder, { ".dsk" }, false);
+		std::sort(files.begin(), files.end());
+		return files;
+	}
+
+	uint32_t GetDiskCount() { return (uint32_t)GetDiskFileList().size(); }
+
+	string GetCurrentDiskFilename() { return _disk.IsDiskInserted() ? _disk.GetDiskFilename() : ""; }
+
+	void EjectDisk()
+	{
+		auto lock = _emu->AcquireLock();
+		if(_disk.IsDiskInserted()) {
+			MessageManager::DisplayMessage("PEC-9588", "Disk ejected: " + FolderUtilities::GetFilename(_disk.GetDiskFilename(), true));
+			_disk.EjectDisk(); //Saves pending changes first
+		}
+		_diskChecked = true;
+		_persistedDiskRom.clear();
+		_persistedDiskPath.clear();
+	}
+
+	void InsertDisk(uint32_t index)
+	{
+		auto lock = _emu->AcquireLock();
+		vector<string> disks = GetDiskFileList();
+		if(index < disks.size()) {
+			if(_disk.LoadDiskImage(disks[index])) {
+				_diskChecked = true;
+				_persistedDiskRom = _emu->GetRomInfo().RomFile.GetFilePath();
+				_persistedDiskPath = disks[index];
+				MessageManager::DisplayMessage("PEC-9588", "Disk inserted: " + FolderUtilities::GetFilename(disks[index], true));
+			} else {
+				MessageManager::DisplayMessage("PEC-9588", "Not a PEC-9588 disk image (35-41 tracks of 14 x 256 bytes): " + FolderUtilities::GetFilename(disks[index], true));
+			}
+		}
+	}
+
+	void InsertNextDisk()
+	{
+		vector<string> disks = GetDiskFileList();
+		if(disks.empty()) {
+			return;
+		}
+		int current = -1;
+		for(size_t i = 0; i < disks.size(); i++) {
+			if(disks[i] == _disk.GetDiskFilename()) {
+				current = (int)i;
+				break;
+			}
+		}
+		InsertDisk((uint32_t)((current + 1) % disks.size()));
 	}
 };

@@ -2382,6 +2382,9 @@
     <ClInclude Include="NES\Mappers\Unlicensed\Henggedianzi179.h">
       <Filter>NES\Mappers\Unlicensed</Filter>
     </ClInclude>
+    <ClInclude Include="NES\Mappers\Unlicensed\AppleDiskII.h">
+      <Filter>NES\Mappers\Unlicensed</Filter>
+    </ClInclude>
     <ClInclude Include="NES\Mappers\Unlicensed\DongdaPec586.h">
       <Filter>NES\Mappers\Unlicensed</Filter>
     </ClInclude>

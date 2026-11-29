@@ -260,6 +260,7 @@
     <ClInclude Include="NES\Mappers\Unlicensed\ChengXinDa.h" />
     <ClInclude Include="NES\Mappers\Unlicensed\BitCorpGd24.h" />
     <ClInclude Include="NES\Mappers\Unlicensed\Henggedianzi179.h" />
+    <ClInclude Include="NES\Mappers\Unlicensed\AppleDiskII.h" />
     <ClInclude Include="NES\Mappers\Unlicensed\DongdaPec586.h" />
     <ClInclude Include="NES\Mappers\Unlicensed\Hp898f.h" />
     <ClInclude Include="NES\Mappers\Unlicensed\MagicKidGooGoo.h" />
