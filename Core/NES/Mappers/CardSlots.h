@@ -194,14 +194,16 @@ public:
 	}
 
 	//What was in the slots, kept over a power cycle (which builds the mapper anew), scoped to the
-	//file the machine was opened from - and how the test runner fills them before power-on
+	//file the machine was opened from - and how the test runner fills them before power-on. No
+	//member initializers: gcc and clang refuse them in a nested type used inside its enclosing
+	//class, and the one instance is static, so it starts zeroed (slots empty, nothing kept) anyway.
 	struct Memory
 	{
 		string RomKey;
-		SlotKind Kinds[2] = {};
+		SlotKind Kinds[2];
 		string Paths[2];
 		//A slot left as the opened file has it
-		bool Keep[2] = {};
+		bool Keep[2];
 	};
 	inline static Memory Remembered;
 
