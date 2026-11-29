@@ -495,8 +495,8 @@ BaseMapper* MapperFactory::GetMapperFromID(RomData& romData)
 				romData.Info.HasBattery = true;
 				return new YuxingV40();
 			}
-			if(HuatongBt686::IsBt686(romData.PrgRom)) {
-				//The 八通 BT-686's built-in ROM, with or without a card - see HuatongBt686.
+			if(HuatongBt686::IsBt686(romData.PrgRom) || HuatongBt686::IsKnownCard(romData.Info.Hash.PrgCrc32)) {
+				//The 八通 BT-686: one of its cards, or its built-in ROM with or without one - see HuatongBt686.
 				//Dendy-timed, with the YuXing machines' 313-line frame (see HuatongBt686)
 				romData.Info.System = GameSystem::Dendy;
 				romData.Info.InputType = GameInputType::SuborKeyboard;
@@ -862,9 +862,26 @@ unique_ptr<BaseMapper> MapperFactory::InitializeFromFile(NesConsole* console, Vi
 			romData.Info.InputType = GameInputType::FamilyBasicKeyboard;
 		}
 
+		//The 八通 BT-686 is put together from its built-in ROM and the cards in its slots, the opened
+		//file being the system slot's card (see HuatongBt686::Assemble)
+		HuatongBt686::Layout bt686Layout;
+		bool isBt686 = false;
+		if(romData.Info.MapperID == 169) {
+			switch(HuatongBt686::Assemble(romFile, romData, bt686Layout, console->GetNesConfig().Bt686Board)) {
+				case HuatongBt686::AssembleResult::Ready: isBt686 = true; break;
+				case HuatongBt686::AssembleResult::Failed: result = LoadRomResult::Failure; return nullptr;
+				default: break;
+			}
+		}
+
 		unique_ptr<BaseMapper> mapper(GetMapperFromID(romData));
 		if(mapper) {
 			result = LoadRomResult::Success;
+			if(isBt686) {
+				if(HuatongBt686* bt686 = dynamic_cast<HuatongBt686*>(mapper.get())) {
+					bt686->SetLayout(bt686Layout);
+				}
+			}
 			mapper->Initialize(console, romData);
 			return mapper;
 		} else {

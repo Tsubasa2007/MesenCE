@@ -969,6 +969,20 @@ bool NesConsole::IsBbkGame()
 		HasSuborFloppy() || IsTapeCard();
 }
 
+bool NesConsole::IsBt686()
+{
+	return dynamic_cast<HuatongBt686*>(_mapper.get()) != nullptr;
+}
+
+int NesConsole::GetBt686Board()
+{
+	HuatongBt686* bt686 = dynamic_cast<HuatongBt686*>(_mapper.get());
+	if(!bt686) {
+		return -1;
+	}
+	return (bt686->IsEarlierBoard() ? 1 : 0) | (bt686->IsBoardFromFile() ? 2 : 0);
+}
+
 bool NesConsole::IsTapeCard()
 {
 	return dynamic_cast<PlqAvCard*>(_mapper.get()) != nullptr;

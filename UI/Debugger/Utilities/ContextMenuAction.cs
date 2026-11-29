@@ -696,6 +696,16 @@ namespace Mesen.Debugger.Utilities
 		[IconFile("MediaEject")]
 		EjectDisk,
 		FloppyWriteProtect,
+		Bt686Board,
+		Bt686BoardLater,
+		Bt686BoardEarlier,
+		Bt686Slot2,
+		Bt686Slot3,
+		CardSlot2,
+		CardSlot3,
+		Bt686Empty,
+		Bt686RamCard,
+		Bt686AfterReset,
 		[IconFile("MediaPlay")]
 		TapePlayPause,
 		TapeSeekBack,

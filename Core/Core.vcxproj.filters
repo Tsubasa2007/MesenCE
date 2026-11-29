@@ -2517,6 +2517,9 @@
     <ClInclude Include="NES\Mappers\Unlicensed\Dance2000.h">
       <Filter>NES\Mappers\Unlicensed</Filter>
     </ClInclude>
+    <ClInclude Include="NES\Mappers\CardSlots.h">
+      <Filter>NES\Mappers</Filter>
+    </ClInclude>
     <ClInclude Include="NES\Mappers\Unlicensed\HuatongBt686.h">
       <Filter>NES\Mappers\Unlicensed</Filter>
     </ClInclude>

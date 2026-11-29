@@ -17,6 +17,8 @@
 #include "Utilities/FolderUtilities.h"
 #include "Utilities/StringUtilities.h"
 #include "Core/NES/NesConsole.h"
+#include "Core/NES/BaseMapper.h"
+#include "Core/NES/Mappers/CardSlots.h"
 #include "Core/NES/Mappers/Bbk/BbkFdc.h"
 #include "Core/NES/Mappers/Yuxing/YuxingWebBridge.h"
 #include "Core/NES/Mappers/Yuxing/YuxingServerData.h"
@@ -370,6 +372,60 @@ extern "C"
 			return nes->IsBbkGame();
 		}
 		return false;
+	}
+
+	//The 八通 BT-686, whose main board the Game menu offers
+	DllExport bool __stdcall IsNesBt686()
+	{
+		if(NesConsole* nes = dynamic_cast<NesConsole*>(_emu->GetConsole().get())) {
+			return nes->IsBt686();
+		}
+		return false;
+	}
+
+	//Its main board - see NesConsole::GetBt686Board
+	DllExport int32_t __stdcall GetNesBt686Board()
+	{
+		if(NesConsole* nes = dynamic_cast<NesConsole*>(_emu->GetConsole().get())) {
+			return nes->GetBt686Board();
+		}
+		return -1;
+	}
+
+	//The card slots of the BT-686 or the PEC-9388 for the Game menu - see CardSlotSet::Menu -
+	//"[!|!]" between lines; empty for any other machine
+	DllExport void __stdcall GetNesCardSlots(char* outBuffer, uint32_t maxLength)
+	{
+		std::ostringstream out;
+		//The list comes from scanning the rom's folder, which meets whatever is in it
+		try {
+			if(NesConsole* nes = dynamic_cast<NesConsole*>(_emu->GetConsole().get())) {
+				if(ICardSlotMachine* machine = dynamic_cast<ICardSlotMachine*>(nes->GetMapper())) {
+					for(string& line : machine->GetSlotMenu()) {
+						out << line << "[!|!]";
+					}
+				}
+			}
+		} catch(std::exception& ex) {
+			MessageManager::Log(string("[Cards] Could not list the cards: ") + ex.what());
+			out.str("");
+		}
+		StringUtilities::CopyToBuffer(out.str(), outBuffer, maxLength);
+	}
+
+	DllExport void __stdcall SetNesCardSlot(int32_t slot, int32_t choice)
+	{
+		if(NesConsole* nes = dynamic_cast<NesConsole*>(_emu->GetConsole().get())) {
+			if(ICardSlotMachine* machine = dynamic_cast<ICardSlotMachine*>(nes->GetMapper())) {
+				machine->ChooseSlot(slot, choice);
+			}
+		}
+	}
+
+	//For the test runner, before the rom loads: "empty", "ram", a card's file, or "" to keep the file's own
+	DllExport void __stdcall PresetNesCardSlots(char* romPath, char* slot2, char* slot3)
+	{
+		CardSlots::Preset(romPath, slot2, slot3);
 	}
 
 	DllExport bool __stdcall IsNesTapeCard()

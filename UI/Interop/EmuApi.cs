@@ -106,6 +106,10 @@ namespace Mesen.Interop
 
 		//True while a BBK game/BIOS is running (independent of how many disk images exist).
 		[DllImport(DllPath)][return: MarshalAs(UnmanagedType.I1)] public static extern bool IsNesBbkGame();
+		[DllImport(DllPath)][return: MarshalAs(UnmanagedType.I1)] public static extern bool IsNesBt686();
+		//-1 when not a BT-686; bit 0 = the older board (Earlier), bit 1 = set by the opened built-in
+		//ROM, not the setting
+		[DllImport(DllPath)] public static extern int GetNesBt686Board();
 
 		//Queue a .img/.ima to mount on the next BBK boot (call before loading the BBK BIOS ROM).
 		[DllImport(DllPath)] public static extern void SetBbkBootDisk([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
@@ -218,6 +222,38 @@ namespace Mesen.Interop
 			}
 			return (currentIndex, disks);
 		}
+
+		[DllImport(DllPath, EntryPoint = "GetNesCardSlots")] private static extern void GetNesCardSlotsWrapper(IntPtr outList, Int32 maxLength);
+		//The two card slots (2 and 3) of the BT-686 or the PEC-9388, now and after the next reset, and the
+		//cards in the rom's folder. Machine is empty for any other machine.
+		public static CardSlotInfo GetNesCardSlots()
+		{
+			string raw = Utf8Utilities.CallStringApi((IntPtr outList, Int32 maxLength) => {
+				GetNesCardSlotsWrapper(outList, maxLength);
+			}, 100000);
+
+			CardSlotInfo info = new();
+			string[] parts = raw.Split(new string[] { "[!|!]" }, StringSplitOptions.None);
+			if(parts.Length >= 3) {
+				info.Machine = parts[0];
+				for(int i = 0; i < 2; i++) {
+					string[] fields = parts[i + 1].Split('|');
+					if(fields.Length >= 4) {
+						int.TryParse(fields[0], out int now);
+						int.TryParse(fields[2], out int next);
+						info.Slots[i] = new CardSlot(now, fields[1], next, fields[3]);
+					}
+				}
+				for(int i = 3; i < parts.Length; i++) {
+					if(parts[i].Length > 0) {
+						info.Cards.Add(parts[i]);
+					}
+				}
+			}
+			return info;
+		}
+		[DllImport(DllPath)] public static extern void SetNesCardSlot(Int32 slot, Int32 choice);
+		[DllImport(DllPath)] public static extern void PresetNesCardSlots([MarshalAs(UnmanagedType.LPUTF8Str)] string romPath, [MarshalAs(UnmanagedType.LPUTF8Str)] string slot2, [MarshalAs(UnmanagedType.LPUTF8Str)] string slot3);
 
 		[DllImport(DllPath)] public static extern void SaveState(UInt32 stateIndex);
 		[DllImport(DllPath)] public static extern void LoadState(UInt32 stateIndex);
@@ -400,6 +436,18 @@ namespace Mesen.Interop
 		Ymf288AdpcmRom,
 		SmsBootRom,
 		GgBootRom
+	}
+
+	//A card slot's content as a menu choice: -2 empty, -1 the RAM card, a card's index in the
+	//folder's list, -3 a card from elsewhere
+	public record struct CardSlot(int Now, string NowName, int Next, string NextName);
+
+	public class CardSlotInfo
+	{
+		//"bt686", "pec9388" or empty
+		public string Machine = "";
+		public CardSlot[] Slots = { new(-2, "", -2, ""), new(-2, "", -2, "") };
+		public List<string> Cards = new();
 	}
 
 	public struct MissingFirmwareMessage

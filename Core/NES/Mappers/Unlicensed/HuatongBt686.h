@@ -9,6 +9,7 @@
 #include "NES/Mappers/Bbk/BbkPrinter.h"
 #include "Shared/NotificationManager.h"
 #include "Shared/MessageManager.h"
+#include "NES/Mappers/CardSlots.h"
 #include "Utilities/FolderUtilities.h"
 #include "Utilities/Serializer.h"
 #include "Utilities/CRC32.h"
@@ -16,24 +17,64 @@
 //八通 BT-686, the 华通 (Huatong) learning machine, with its 系统程序卡 (system program card) in the
 //cartridge slot. Read off the card's code; there is no reference emulator for it.
 //
-//- The image is all PRG: the machine's built-in card (BT686-3: a 512KB mask ROM, 8KB and 32KB of
-//  SRAM, a 74LS273), then the card in the slot: a system card (512KB, a 27C040 behind a 74LS273)
-//  or a 1MB English dictionary card with speech on the same board. All of it is the CPU's:
-//  the mask ROM holds the reset code, the 16x16 font, the floppy boot loader and other data, and
-//  the PPU sees only CHR RAM, 32KB of it. An image of the mask ROM alone is the machine with its
-//  cartridge slot empty.
+//- The machine: a built-in ROM and a card bay of three slots - a long 60-pin one that takes a
+//  Famicom cartridge and two short ones, the system card's and SLOT_D, the RAM card's. Each card
+//  has its own 74LS273 holding the $4500 page. The built-in ROM holds the reset code, the 16x16
+//  font, the speech data and the floppy boot loader; the PPU sees only CHR RAM, 32KB of it.
+//- Two main boards, from a tester's real machines (NesConfig::Bt686Board):
+//  * the older model (Bt686Board::Earlier): BT686-1 with the BT686-3 card on it, which carries the
+//    built-in ROM (512KB, CRC32 B4300B49: an M27C4001, on one of the tester's two machines with
+//    its markings removed - "3B32" - and read the same from both), 8KB and 32KB of SRAM and a
+//    74LS273. With no card it runs its floppy boot.
+//  * the newer model (Bt686Board::Later): a single board with the built-in ROM chip-on-board on a
+//    small carrier, "BT040", 1MB: the reset code half (5E8FCE83, read on a real machine by a
+//    program from floppy) and a built-in system (7DFD0011: the V3.0 system card's program with
+//    its word processor rebuilt), which answers in the system card's slot while latch 10 is clear
+//    (BuiltInSystem). Its reset code also sets latches 9 and 10 (below) - 9 set and 10 clear for
+//    the cartridge slot, 9 clear and 10 set for the short slots - and with nothing in any slot
+//    clears 10 and goes into the system card's slot through its $FFFC: the built-in system starts.
+//    The two reset halves differ in that and one more place: the older ROM ends pages 8-10 and
+//    12-14 with the interrupt stub and $FFE0 vectors that pages 1-7 have; the newer one has the
+//    data that the stub was written over there.
+//  The board is the ROM's: opening a built-in ROM's file gives its board, whatever
+//  NesConfig::Bt686Board says; for an opened card, that setting picks which built-in ROM to look
+//  for, the other one standing in when it is missing.
+//- What is opened (see Assemble): the built-in ROM's own file - the machine with both short slots
+//  empty - or a card - a system card (512KB) or the 1MB English dictionary card - which goes in
+//  slot 2 with the RAM card in slot 3 and the built-in ROM taken from a file of it in the card's
+//  folder, the folder above it or Mesen's own (CardSlots::MainRomFolders). An older image with
+//  the built-in ROM in front of the card is read the same way. The Game menu then puts any
+//  compatible card from that folder, the RAM card or nothing in either short slot, taking effect
+//  at the next reset (see ChooseSlot). The PRG the mapper has is the built-in ROM alone; the cards
+//  are the slots' own. The cartridge slot is always empty here.
 //- $4100-$410F: eight one-bit latches, set by any access - A1-A3 pick the latch, A0 is the value.
+//  A second eight, latches 8-15, sit at $4110-$411F, both groups repeating through $4100-$41FF
+//  (A5-A7 not looked at). The newer model's reset code uses 9 and 10 (above; 10 clear puts its
+//  built-in system in the system card's slot, 9 is not modelled). On the older model latch 11
+//  bands the screen as latch 2 does (IsBanded). Shown by the older system cards (V1.0 and the
+//  earlier V2.0): their BASIC starts a card in SLOT_D (Alt+F9) from a routine in RAM that switches
+//  to the card first and then reads its own table for latches 4 and 5 - reading the card instead.
+//  With the English card that is $8D twice, so the writes meant for $4108/$410A go to $4195 and
+//  $4197: latches 10 and 11 set. The card never clears 11, and on a tester's older machine its
+//  screens come up banded (below) - the top band right and the other three showing CHR RAM never
+//  written since power-on - while V2.0 and V3.0, which dropped those writes, and the run-from-RAM
+//  menu item are clean. On the newer machine the card starts by itself and this route is not
+//  taken, so whether latch 11 bands there is not known; it does not here.
 //  Latches 0 and 1 pick what $8000-$FFFF shows, in the 32KB page $4500 selects:
 //    1 clear, 0 clear - the built-in mask ROM
-//    1 set, 0 clear   - the system card, open bus without one
-//    1 clear, 0 set   - the RAM card, 128KB: HT-DOS's DISKCOPY says "You ram is not 128k"
-//                       when it is missing, the input method programs refuse to run with
-//                       less, and a course disk only runs with exactly that (below)
-//    1 set, 0 set     - another slot, empty here
+//    1 set, 0 clear   - the system card's slot, open bus without one
+//    1 clear, 0 set   - SLOT_D: the RAM card, 128KB (HT-DOS's DISKCOPY says "You ram is not
+//                       128k" when it is missing, the input method programs refuse to run with
+//                       less, and a course disk only runs with exactly that, below) - or a ROM
+//                       card put there instead
+//    1 set, 0 set     - the 60-pin cartridge slot, empty here
 //  Everything powers up clear, so the machine starts in page 0 of the mask ROM. Its reset code
-//  clears latches 3-7 and then looks for something to run, three times over: the fourth slot,
-//  the system card and RAM, each taken if its vectors are not $FFFF and (for the last two) $FFFC
-//  cannot be written - and with none, the floppy boot in the mask ROM's last page.
+//  clears latches 3-7 and then looks for something to run, three times over: the cartridge slot,
+//  the system card's slot and SLOT_D, each taken if its vectors are not $FFFF and (for the last
+//  two) $FFFC cannot be written - and with none, the floppy boot in the mask ROM's last page. The
+//  order is the machine's, as a real one shows: a cartridge, then the system card, then SLOT_D.
+//  A ROM card in either short slot thus starts by itself; with a system card in as well, it is
+//  started from the system card (its main menu's run-from-RAM item jumps to SLOT_D).
 //  Latch 3 is the mirroring, set = horizontal: the program launcher, finding a YuXing program
 //  (one that writes $55xx), copies bit 3 of the value it writes there - the YuXing machines'
 //  horizontal mirroring bit. The boot clears it, and the menu, which never sets it, draws its
@@ -62,14 +103,22 @@
 //  Latch 7 is the printer's strobe (below); the BASICs also hold it low for a moment before
 //  they first talk to the speech chip.
 //- $4200/$4201/$4205 and $4304/$4305: the floppy controller, at the YuXing machines' addresses.
-//- $4600: the speech chip - the YuXing machines' LPC decoder and coefficient set, fed through
-//  a 4-bit port. Each byte goes as two writes of $C0 | nibble, the low one first, with the card
-//  waiting for bit 7 (ready) before each; a phrase ends with $DF, $DF and $00. Unlike the
-//  YuXing's, the bytes are not scrambled. The phrases are in the built-in mask ROM. That is the
-//  V3.0 system card and the dictionary card; V1.0 and V2.0 write whole bytes instead, each
-//  phrase as it is stored - a header ended by $FC (which V3.0 skips), the frames, then 24 bytes
-//  of $FF - and at power-on write $FF three times, waiting for ready after each, to see that the
-//  chip is there.
+//- $4600: the speech chip - the YuXing machines' LPC decoder and coefficient set. The cards feed it
+//  in two ways. V3.0 and the dictionary card send each byte as two writes of $C0 | nibble, the
+//  low one first, waiting for bit 7 (ready) before each; a phrase ends with $DF, $DF and $00.
+//  V1.0 and V2.0 write whole bytes, each phrase as it is stored - a header ended by $FC (which
+//  V3.0 skips), the frames, then 24 bytes of $FF - and at power-on write $FF three times, waiting
+//  for ready after each, to see that the chip is there. Unlike the YuXing's, the bytes are not
+//  scrambled. The built-in ROM holds the phrases but never drives the chip itself: every card
+//  has its own player.
+//  The boards differ here (a tester's real machines): the newer one speaks both ways - every
+//  system card gives the start-up greeting on it, its own built-in system (half-bytes) too, and
+//  the dictionary card talks - while the older one speaks only whole bytes, so V3.0 gives no
+//  greeting there and the dictionary card, which runs, is silent. The newer board is taken to tell
+//  the two apart by a phrase's first write. The two boards also speak at different speeds, from
+//  the pitch of two real machines' start-up phrase: a frame every 20ms on one with an HT-DOS 2.0
+//  card, every 25ms on another, taken to have an HT-DOS V1.0 card - that card's age, and the
+//  chip's clock being the board's, put that one down as the older board.
 //- $4700 and latch 7: the printer. The byte goes out a bit at a time, eight writes to $4700 of
 //  the byte shifted left after each (bit 7 is the one taken), and latch 7 pulsed low and high
 //  strobes it. Bit 0 of $4017 is the printer's ready line, which the word processor waits for
@@ -78,7 +127,13 @@
 //  24-pin bit images (see BbkPrinter), saved as PNG pages.
 //- $6000-$7FFF: 8KB of RAM.
 //- The keyboard is a Subor keyboard on $4016/$4017 (the card scans it with $04/$06).
-class HuatongBt686 : public BaseMapper
+//
+//Slots (see CardSlots): what a short slot does is the connector's to decide, not the card's - slot
+//2 answers with latch 1 set and slot 3 with latch 0 set, whatever is plugged in. So a system card
+//in slot 3 is started from there by the reset code and then loses itself, paging "its own" slot
+//with latch 1 (a real one does not start that way either), and the RAM card works in slot 2 only
+//for software that looks for it there, which none does.
+class HuatongBt686 : public BaseMapper, public ICardSlotMachine
 {
 private:
 	class DiskSwapListener final : public INotificationListener
@@ -107,6 +162,10 @@ private:
 	static constexpr uint32_t MaskRomSize = 0x80000;
 
 	uint8_t _latches = 0;
+	//Latches 8-15 ($4110-$411F)
+	uint8_t _latches2 = 0;
+	//The newer board's built-in system (the BT040's second half), empty on the older board
+	vector<uint8_t> _builtInSystem;
 	uint8_t _page = 0;
 	uint8_t _band = 0;
 	vector<uint8_t> _ram;
@@ -114,10 +173,19 @@ private:
 	unique_ptr<BbkLpcAudio> _lpcAudio;
 	uint8_t _speechByte = 0;
 	bool _speechHalf = false;
-	//The V1.0 and V2.0 cards' whole-byte stream (see WriteSpeechByte)
-	bool _byteSpeech = false;
+	//Which way the phrase being spoken comes - whole bytes (WriteSpeechByte) or half-bytes
+	//(WriteSpeech); Unknown between phrases, when the next write decides
+	enum class SpeechFormat : uint8_t { Unknown, HalfByte, WholeByte };
+	SpeechFormat _speechFormat = SpeechFormat::Unknown;
 	bool _speechInHeader = true;
 	uint8_t _speechStops = 0;
+	//The older board, taken at power-on: the opened built-in ROM's, else NesConfig::Bt686Board
+	bool _earlierBoard = false;
+	//Whether the opened file decides the board (Layout::BoardFromFile)
+	bool _boardFromFile = false;
+	bool _fileEarlierBoard = false;
+	//The short slots: [0] = slot 2, the system card's; [1] = slot 3, SLOT_D (see CardSlotSet)
+	CardSlotSet _cardSet;
 	bool _diskChecked = false;
 	uint8_t _printShift = 0;
 	//The page is named after the ROM, and that name only exists once the ROM is loaded
@@ -188,20 +256,16 @@ private:
 		if(Latch(1) && Latch(0)) {
 			RemoveCpuMemoryMapping(0x8000, 0xFFFF);
 		} else if(Latch(1)) {
-			if(_prgSize >= MaskRomSize * 2) {
-				//16 32KB pages on a system card, 32 on the dictionary card (its speech is in 14-31)
-				uint32_t cardPages = (_prgSize - MaskRomSize) >> 15;
-				SelectPrgPage2x(0, (MaskRomSize >> 14) + ((_page & (cardPages - 1)) << 1));
+			if(!_builtInSystem.empty() && !(_latches2 & 0x04)) {
+				//Latch 10 clear: the newer board's built-in system instead of the card bay
+				SetCpuMemoryMapping(0x8000, 0xFFFF, _builtInSystem.data(), (_page & 0x0F) * 0x8000, (uint32_t)_builtInSystem.size(), MemoryAccessType::Read);
 			} else {
-				RemoveCpuMemoryMapping(0x8000, 0xFFFF);
+				MapSlot(_cardSet.Slots[0]);
 			}
 		} else if(!Latch(0)) {
 			SelectPrgPage2x(0, page << 1);
 		} else {
-			uint32_t lower = ((page & 0x03) * 0x8000 + ((page & 0x04) ? 0x4000 : 0)) % RamSize;
-			SetCpuMemoryMapping(0x8000, 0xBFFF, _ram.data(), lower, RamSize, MemoryAccessType::ReadWrite);
-			uint32_t upper = Latch(5) ? RamSize - 0x4000 : (page * 0x8000 + 0x4000) % RamSize;
-			SetCpuMemoryMapping(0xC000, 0xFFFF, _ram.data(), upper, RamSize, MemoryAccessType::ReadWrite);
+			MapSlot(_cardSet.Slots[1]);
 		}
 		SetMirroringType(Latch(3) ? MirroringType::Horizontal : MirroringType::Vertical);
 		if(Latch(4)) {
@@ -212,13 +276,36 @@ private:
 		UpdateChr();
 	}
 
-	bool IsBanded() { return Latch(2); }
+	void MapSlot(CardSlots::Slot& slot)
+	{
+		if(slot.Kind == CardSlots::SlotKind::Card) {
+			//A card's 32KB page: its own 74LS273 holds the whole $4500 value, and the card uses the
+			//bits its size has address lines for - 16 pages on a system card, 32 on the dictionary
+			//card (its speech is in 14-31)
+			uint32_t size = (uint32_t)slot.Rom.size();
+			uint32_t offset = (_page & ((size >> 15) - 1)) * 0x8000;
+			SetCpuMemoryMapping(0x8000, 0xFFFF, slot.Rom.data(), offset, size, MemoryAccessType::Read);
+		} else if(slot.Kind == CardSlots::SlotKind::RamCard) {
+			uint8_t page = _page & 0x0F;
+			uint32_t lower = ((page & 0x03) * 0x8000 + ((page & 0x04) ? 0x4000 : 0)) % RamSize;
+			SetCpuMemoryMapping(0x8000, 0xBFFF, _ram.data(), lower, RamSize, MemoryAccessType::ReadWrite);
+			uint32_t upper = Latch(5) ? RamSize - 0x4000 : (page * 0x8000 + 0x4000) % RamSize;
+			SetCpuMemoryMapping(0xC000, 0xFFFF, _ram.data(), upper, RamSize, MemoryAccessType::ReadWrite);
+		} else {
+			RemoveCpuMemoryMapping(0x8000, 0xFFFF);
+		}
+	}
+
+	bool IsBanded() { return Latch(2) || (_earlierBoard && (_latches2 & 0x08)); }
 
 	void UpdateChr()
 	{
 		SelectChrPage(0, 0, ChrMemoryType::ChrRam);
 		SelectChrPage(1, IsBanded() ? _band * 2 + 1 : 1, ChrMemoryType::ChrRam);
 	}
+
+	//The latches' addresses: the two groups repeating through $4100-$41FF (see the top)
+	bool IsLatch(uint16_t addr) { return addr <= 0x41FF; }
 
 protected:
 	uint16_t GetPrgPageSize() override { return 0x4000; }
@@ -286,27 +373,32 @@ protected:
 		//it still holds a FIFO's worth to speak - the reset waits for those, as on the Dr. PC Jr.
 		_lpcAudio.reset(new BbkLpcAudio(_console, BbkLpcAudio::LpcVariant::Yuxing));
 		_lpcAudio->DeferResetUntilSpoken();
-		//8KHz, from the pitch of two real machines' start-up phrase, which they speak at different
-		//speeds: one with an HT-DOS 2.0 card takes a frame every 20ms, the other, taken to have an
-		//HT-DOS V1.0 card, every 25ms
-		uint32_t cardCrc = _prgSize > MaskRomSize ? CRC32::GetCRC(_prgRom + MaskRomSize, _prgSize - MaskRomSize) : 0;
-		bool htDos1Card = cardCrc == V10CardCrc || cardCrc == V20aCardCrc;
-		_lpcAudio->SetTiming(8000, htDos1Card ? 200 : 160);
+		//8KHz; a frame every 25ms on the older board, 20ms on the newer (see the top)
+		_earlierBoard = _boardFromFile ? _fileEarlierBoard : _console->GetNesConfig().Bt686Board == Bt686Board::Earlier;
+		_lpcAudio->SetTiming(8000, _earlierBoard ? 200 : 160);
+		AddRegisterRange(0x4110, 0x41FF, MemoryOperation::Any);
 		_lpcAudio->Reset();
-		_byteSpeech = htDos1Card || cardCrc == V20CardCrc;
-		_speechInHeader = true;
-		_speechStops = 0;
+		EndSpeechPhrase();
 		if(!_swapListener) {
 			_swapListener.reset(new DiskSwapListener(this));
 			_emu->GetNotificationManager()->RegisterNotificationListener(_swapListener);
+		}
+
+		//The slots: what they held before a power cycle of the same file, else the file's own
+		for(int slot : _cardSet.PowerOn()) {
+			MessageManager::DisplayMessage("BT-686", "The card in slot " + std::to_string(slot + 2) + " could not be read: " + CardSlots::DisplayPath(CardSlots::Remembered.Paths[slot]));
 		}
 		UpdateState();
 	}
 
 	void Reset(bool softReset) override
 	{
+		//The cards chosen since the last reset go in now
+		_cardSet.ApplyPending();
+
 		//The reset line clears the latches and the page register: page 0 of the mask ROM
 		_latches = 0;
+		_latches2 = 0;
 		_page = 0;
 		_printer.Reset();
 		UpdateState();
@@ -335,7 +427,7 @@ protected:
 
 	uint8_t ReadRegister(uint16_t addr) override
 	{
-		if(addr <= 0x410F) {
+		if(IsLatch(addr)) {
 			SetLatch(addr);
 			return _console->GetMemoryManager()->GetOpenBus();
 		}
@@ -356,7 +448,7 @@ protected:
 			//Latch 4: the bank register
 			_page = value;
 			UpdateState();
-		} else if(addr <= 0x410F) {
+		} else if(IsLatch(addr)) {
 			SetLatch(addr);
 		} else if((addr & 0xFFF8) == 0x4200) {
 			CheckForDiskImage();
@@ -371,14 +463,46 @@ protected:
 			_page = value;
 			UpdateState();
 		} else if(addr == 0x4600) {
-			if(_byteSpeech) {
-				WriteSpeechByte(value);
-			} else {
-				WriteSpeech(value);
-			}
+			WriteSpeechPort(value);
 		} else if(addr == 0x4700) {
 			_printShift = (uint8_t)((_printShift << 1) | (value >> 7));
 		}
+	}
+
+	//The older board takes only whole bytes: a half-byte phrase never shows the header's $FC
+	//and goes unspoken. The newer one goes by a phrase's first write - a nibble ($C0-$CF) for the
+	//half-byte cards, a header byte for the whole-byte ones. Not by an $FF: the whole-byte cards
+	//pad a phrase's end with 24 of them, and V2.0 checks for the chip with three at power-on - an
+	//$FF between phrases says nothing, and once taken as a whole-byte phrase's start it would
+	//have left the half-byte card started after them (the dictionary card, from the run-from-RAM
+	//item) unheard.
+	//Nor do the half-byte cards' reset and end codes, $00 and $DF: the cards made from the mapper
+	//241 cartridges start every phrase with a $00. (A whole-byte phrase's header is skipped up to
+	//its $FC anyway, so passing over such a byte there loses nothing.)
+	void WriteSpeechPort(uint8_t value)
+	{
+		if(_speechFormat == SpeechFormat::Unknown) {
+			if(value == 0xFF || value == 0x00 || value == 0xDF) {
+				return;
+			}
+			bool nibble = (value & 0xF0) == 0xC0;
+			_speechFormat = nibble && !_earlierBoard ? SpeechFormat::HalfByte : SpeechFormat::WholeByte;
+		}
+		if(_speechFormat == SpeechFormat::HalfByte) {
+			WriteSpeech(value);
+		} else {
+			WriteSpeechByte(value);
+		}
+	}
+
+	//The end of a phrase, either way: the next one starts from a reset decoder, and its first
+	//write says which way it comes
+	void EndSpeechPhrase()
+	{
+		_speechFormat = SpeechFormat::Unknown;
+		_speechHalf = false;
+		_speechInHeader = true;
+		_speechStops = 0;
 	}
 
 	void WriteSpeech(uint8_t value)
@@ -391,8 +515,7 @@ protected:
 			}
 			_speechHalf = !_speechHalf;
 		} else if(value == 0x00) {
-			//The end of a phrase: the next one starts from a reset decoder
-			_speechHalf = false;
+			EndSpeechPhrase();
 			_lpcAudio->WriteControl(0);
 			_lpcAudio->WriteControl(1);
 		}
@@ -411,7 +534,7 @@ protected:
 			return;
 		}
 		if(value == 0xFF && ++_speechStops == 4) {
-			_speechInHeader = true;
+			EndSpeechPhrase();
 			_lpcAudio->WriteControl(0);
 			_lpcAudio->WriteControl(1);
 			return;
@@ -424,6 +547,15 @@ protected:
 	void SetLatch(uint16_t addr)
 	{
 		uint8_t bit = (uint8_t)(1 << ((addr >> 1) & 0x07));
+		if(addr & 0x10) {
+			//Latches 8-15
+			uint8_t latches2 = (addr & 0x01) ? (uint8_t)(_latches2 | bit) : (uint8_t)(_latches2 & ~bit);
+			if(latches2 != _latches2) {
+				_latches2 = latches2;
+				UpdateState();
+			}
+			return;
+		}
 		uint8_t latches = (addr & 0x01) ? (uint8_t)(_latches | bit) : (uint8_t)(_latches & ~bit);
 		if(latches != _latches) {
 			if((_latches & 0x80) && !(latches & 0x80)) {
@@ -446,6 +578,7 @@ protected:
 	{
 		BaseMapper::Serialize(s);
 		SV(_latches);
+		SV(_latches2);
 		SV(_page);
 		SV(_band);
 		SVVector(_ram);
@@ -453,31 +586,238 @@ protected:
 		SV(_lpcAudio);
 		SV(_speechByte);
 		SV(_speechHalf);
+		SV(_speechFormat);
 		SV(_speechInHeader);
 		SV(_speechStops);
 		SV(_printShift);
 		SV(_printer);
+		//The state's cards and board, against this session's: the state still loads - only the
+		//cards' ROM is not in it - but the machine it was saved on was not this one
+		CardSlots::Slot* slots = _cardSet.Slots;
+		uint8_t slotKind2 = (uint8_t)slots[0].Kind;
+		uint8_t slotKind3 = (uint8_t)slots[1].Kind;
+		uint32_t slotCrc2 = slots[0].Crc;
+		uint32_t slotCrc3 = slots[1].Crc;
+		bool earlierBoard = _earlierBoard;
+		SV(slotKind2);
+		SV(slotKind3);
+		SV(slotCrc2);
+		SV(slotCrc3);
+		SV(earlierBoard);
 		if(!s.IsSaving()) {
+			if(slotKind2 != (uint8_t)slots[0].Kind || slotCrc2 != slots[0].Crc || slotKind3 != (uint8_t)slots[1].Kind || slotCrc3 != slots[1].Crc) {
+				MessageManager::DisplayMessage("BT-686", "This state was saved with other cards in the slots.");
+			}
+			if(earlierBoard != _earlierBoard) {
+				MessageManager::DisplayMessage("BT-686", "This state was saved on the other main board.");
+			}
 			UpdateState();
 		}
 	}
 
-public:
-	//The cards that speak otherwise than the rest (see InitMapper), known by the CRC32 of the card
-	//itself - what follows the mask ROM in the image: V1.0 (no version on the label; HT-DOS V1.0)
-	//and V2.0 in two releases (V20aCardCrc the earlier, still HT-DOS V1.0; V20CardCrc with HT-DOS V2.0)
-	static constexpr uint32_t V10CardCrc = 0x048168E4;
-	static constexpr uint32_t V20aCardCrc = 0xEA66AC41;
-	static constexpr uint32_t V20CardCrc = 0x0A304C7A;
-	//The built-in mask ROM's CRC32
-	static constexpr uint32_t MaskRomCrc = 0xB4300B49;
+	//A card is a power of two of 32KB pages: its page register's low bits are its address lines
+	static bool IsCardSize(size_t size)
+	{
+		return size >= 0x8000 && (size & (size - 1)) == 0;
+	}
 
-	//An image is the BT-686 when it starts with the built-in mask ROM: alone, it is the machine
-	//with its slot empty, and whatever follows it is the card in the slot - a system card, the
-	//dictionary card, or a cartridge made into a card
+	//What a file is to the BT-686: a built-in ROM alone (the newer board's with its built-in system,
+	//1MB); a known card; or an older image, the built-in ROM with a card after it - which also makes
+	//a cartridge turned into a card one
+	static CardSlots::FileRole Classify(vector<uint8_t>& prg, bool& exact)
+	{
+		if((prg.size() == MaskRomSize && BoardOfRom(prg) != RomBoard::None) || HasBuiltInSystem(prg)) {
+			return CardSlots::FileRole::MainRom;
+		}
+		if(IsBt686(prg)) {
+			exact = false;
+			prg.erase(prg.begin(), prg.begin() + MaskRomSize);
+			return IsCardSize(prg.size()) ? CardSlots::FileRole::Card : CardSlots::FileRole::None;
+		}
+		exact = true;
+		return IsKnownCard(CRC32::GetCRC(prg.data(), prg.size())) ? CardSlots::FileRole::Card : CardSlots::FileRole::None;
+	}
+
+public:
+	HuatongBt686()
+	{
+		_cardSet.Machine = "bt686";
+		_cardSet.OffersRamCard = true;
+		_cardSet.Classify = Classify;
+	}
+
+	//The cards known by their CRC32 alone, for a file that holds just the card: the four system
+	//cards - V1.0 (no version on the label; HT-DOS V1.0), V2.0 in two releases (the earlier still
+	//HT-DOS V1.0) and V3.0 - the English dictionary card, and two cards made from mapper 241
+	//speech cartridges (their bank and speech accesses moved to the BT-686's)
+	static constexpr uint32_t KnownCardCrcs[] = {
+		0x048168E4, 0xEA66AC41, 0x0A304C7A, 0xE7976C10, 0xDBD1A903, 0x7B204578, 0x78A9FE15
+	};
+	//The built-in ROMs' CRC32s: the older board's (BT686-3) and the newer board's BT040 - its reset
+	//half and its built-in system
+	static constexpr uint32_t OlderRomCrc = 0xB4300B49;
+	static constexpr uint32_t NewerRomCrc = 0x5E8FCE83;
+	static constexpr uint32_t BuiltInSystemCrc = 0x7DFD0011;
+
+	enum class RomBoard { None, Newer, Older };
+
+	//Whose built-in ROM the first 512KB of a PRG is
+	static RomBoard BoardOfRom(vector<uint8_t>& prgRom)
+	{
+		if(prgRom.size() < MaskRomSize) {
+			return RomBoard::None;
+		}
+		uint32_t crc = CRC32::GetCRC(prgRom.data(), MaskRomSize);
+		return crc == OlderRomCrc ? RomBoard::Older : crc == NewerRomCrc ? RomBoard::Newer : RomBoard::None;
+	}
+
+	//The newer board's whole BT040: its reset half, then its built-in system
+	static bool HasBuiltInSystem(vector<uint8_t>& prgRom)
+	{
+		return prgRom.size() == MaskRomSize * 2 && BoardOfRom(prgRom) == RomBoard::Newer &&
+			CRC32::GetCRC(prgRom.data() + MaskRomSize, MaskRomSize) == BuiltInSystemCrc;
+	}
+
+	//An image that starts with a built-in ROM: alone, the machine with its short slots empty, and
+	//whatever follows it the card in slot 2 - a system card, the dictionary card, or a cartridge
+	//made into a card. The way the machine was first loaded, and still read.
 	static bool IsBt686(vector<uint8_t>& prgRom)
 	{
-		return prgRom.size() >= MaskRomSize && CRC32::GetCRC(prgRom.data(), MaskRomSize) == MaskRomCrc;
+		return BoardOfRom(prgRom) != RomBoard::None;
+	}
+
+	static bool IsKnownCard(uint32_t prgCrc)
+	{
+		for(uint32_t crc : KnownCardCrcs) {
+			if(crc == prgCrc) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	struct Layout
+	{
+		CardSlots::Slot Slots[2];
+		string RomPath;
+		//The opened file holds the built-in ROM, so its board is the machine's
+		bool BoardFromFile = false;
+		bool EarlierBoard = false;
+		//The newer board's built-in system, if its file has it
+		vector<uint8_t> BuiltInSystem;
+	};
+
+	enum class AssembleResult { NotBt686, Ready, Failed };
+
+	//Puts the machine together before the mapper is built. The built-in ROM's own file is the
+	//machine with both short slots empty; an older image is the built-in ROM with its card in slot
+	//2; a card alone goes in slot 2 on the built-in ROM from a file of it in the card's folder, the
+	//folder above, or Mesen's own - the board's (the setting's) if there is one, else the other
+	//board's. Either way with a card in, the RAM card is in slot 3, as on a machine set up to run. The
+	//PRG left is the built-in ROM; the cards go to the slots (SetLayout).
+	static AssembleResult Assemble(VirtualFile& romFile, RomData& romData, Layout& layout, Bt686Board board)
+	{
+		vector<uint8_t>& prg = romData.PrgRom;
+		vector<uint8_t> builtIn;
+		vector<uint8_t> card;
+		if(IsBt686(prg)) {
+			layout.BoardFromFile = true;
+			layout.EarlierBoard = BoardOfRom(prg) == RomBoard::Older;
+			builtIn.assign(prg.begin(), prg.begin() + MaskRomSize);
+			if(HasBuiltInSystem(prg)) {
+				layout.BuiltInSystem.assign(prg.begin() + MaskRomSize, prg.end());
+			} else {
+				card.assign(prg.begin() + MaskRomSize, prg.end());
+			}
+		} else if(IsKnownCard(romData.Info.Hash.PrgCrc32)) {
+			card = prg;
+			RomBoard wanted = board == Bt686Board::Earlier ? RomBoard::Older : RomBoard::Newer;
+			string romFolder = FolderUtilities::GetFolderName(romFile.GetFilePath());
+			string wantedPath;
+			string otherPath;
+			for(string& folder : CardSlots::MainRomFolders(romFolder)) {
+				CardSlots::FolderScan scan = CardSlots::ScanFolder(folder, "bt686", Classify);
+				for(string& path : scan.MainRoms) {
+					vector<uint8_t> rom;
+					if(!CardSlots::ReadPrg(path, rom)) {
+						continue;
+					}
+					string& found = BoardOfRom(rom) == wanted ? wantedPath : otherPath;
+					if(found.empty()) {
+						found = path;
+					}
+				}
+				if(!wantedPath.empty()) {
+					break;
+				}
+			}
+			string& path = wantedPath.empty() ? otherPath : wantedPath;
+			if(path.empty() || !CardSlots::ReadPrg(path, builtIn)) {
+				MessageManager::DisplayMessage("BT-686", "No file of a built-in ROM (CRC32 B4300B49 or 5E8FCE83) beside the card: " + romFolder);
+				return AssembleResult::Failed;
+			}
+			MessageManager::Log("[BT-686] Built-in ROM: " + CardSlots::DisplayPath(path));
+			if(wantedPath.empty()) {
+				MessageManager::DisplayMessage("BT-686", string("No file of the ") + (wanted == RomBoard::Older ? "older" : "newer") + " board's built-in ROM: the other board's is used.");
+			}
+			if(HasBuiltInSystem(builtIn)) {
+				layout.BuiltInSystem.assign(builtIn.begin() + MaskRomSize, builtIn.end());
+			}
+			builtIn.resize(MaskRomSize);
+		} else {
+			return AssembleResult::NotBt686;
+		}
+		if(!card.empty() && !IsCardSize(card.size())) {
+			MessageManager::DisplayMessage("BT-686", "The card's size is not a power of two of 32KB pages.");
+			return AssembleResult::Failed;
+		}
+
+		layout.RomPath = romFile.GetFilePath();
+		if(!card.empty()) {
+			layout.Slots[0].Kind = CardSlots::SlotKind::Card;
+			layout.Slots[0].Crc = CRC32::GetCRC(card.data(), card.size());
+			layout.Slots[0].Path = romFile.GetFilePath();
+			layout.Slots[0].Rom = std::move(card);
+			layout.Slots[1].Kind = CardSlots::SlotKind::RamCard;
+		}
+		prg = builtIn;
+		return AssembleResult::Ready;
+	}
+
+	void SetLayout(Layout& layout)
+	{
+		for(int i = 0; i < 2; i++) {
+			_cardSet.Initial[i] = std::move(layout.Slots[i]);
+		}
+		_cardSet.RomPath = layout.RomPath;
+		_boardFromFile = layout.BoardFromFile;
+		_fileEarlierBoard = layout.EarlierBoard;
+		_builtInSystem = std::move(layout.BuiltInSystem);
+	}
+
+	bool IsEarlierBoard() { return _earlierBoard; }
+	bool IsBoardFromFile() { return _boardFromFile; }
+
+	vector<string> GetSlotMenu() override
+	{
+		return _cardSet.Menu();
+	}
+
+	//A card for a slot from the menu, in at the next reset
+	void ChooseSlot(int slot, int choice) override
+	{
+		if(slot < 0 || slot > 1) {
+			return;
+		}
+		CardSlots::Slot chosen;
+		string error = _cardSet.ReadChoice(choice, chosen);
+		if(!error.empty()) {
+			MessageManager::DisplayMessage("BT-686", error);
+			return;
+		}
+		auto lock = _emu->AcquireLock();
+		_cardSet.Choose(slot, std::move(chosen));
+		MessageManager::DisplayMessage("BT-686", "Slot " + std::to_string(slot + 2) + ": in at the next reset.");
 	}
 
 	vector<string> GetDiskFileList()

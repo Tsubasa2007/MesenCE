@@ -75,6 +75,7 @@ void EmuSettings::Serialize(Serializer& s)
 			SV(_nes.YuxingDTypeMouse);
 			SV(_nes.YuxingOnlineServer);
 			SV(_nes.FloppyWriteProtected);
+			SV(_nes.Bt686Board);
 			SV(_nes.Yuyin2Printer);
 			SV(_nes.SuborFloppyDrive);
 			SV(_nes.BbkPcLink);

@@ -681,6 +681,18 @@ enum class StereoFilterType
 	CombFilter = 3,
 };
 
+//Which main board an 八通 BT-686 is: the newer single board with its ROM chip-on-board ("BT040",
+//with a built-in system) or the older BT686-1 with the BT686-3 card. Each has its own built-in ROM,
+//and they speak differently: the newer one takes the system cards' speech both as whole bytes and
+//as half-bytes, the older only whole bytes - see HuatongBt686. An opened card runs on this board's
+//built-in ROM; an opened built-in ROM is its own board. (Later = the newer board, Earlier = the
+//older: the names are kept for settings and recordings.)
+enum class Bt686Board
+{
+	Later = 0,
+	Earlier = 1
+};
+
 enum class VsDualOutputOption
 {
 	Both = 0,
@@ -745,6 +757,8 @@ struct NesConfig
 	//The learning machines' floppies, as if their write-protect tab were open: the drive says
 	//so to the program and takes nothing written. Changed while running, like moving the tab
 	bool FloppyWriteProtected = true;
+	//The 八通 BT-686's main board, taken at power-on
+	Bt686Board Bt686Board = Bt686Board::Later;
 	VsDualOutputOption VsDualVideoOutput = VsDualOutputOption::Both;
 	VsDualOutputOption VsDualAudioOutput = VsDualOutputOption::Both;
 

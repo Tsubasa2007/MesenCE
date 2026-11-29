@@ -53,6 +53,7 @@ namespace Mesen.Config
 		[ObservableProperty] public partial bool YuxingDTypeMouse { get; set; } = false;
 		[ObservableProperty] public partial bool YuxingOnlineServer { get; set; } = false;
 		[ObservableProperty] public partial bool FloppyWriteProtected { get; set; } = true;
+		[ObservableProperty] public partial Bt686Board Bt686Board { get; set; } = Bt686Board.Later;
 		[ObservableProperty] public partial string BbkDiskFolder { get; set; } = "";
 		[ObservableProperty] public partial string BbkPcLinkFolder { get; set; } = "";
 		[ObservableProperty] public partial VsDualOutputOption VsDualVideoOutput { get; set; } = VsDualOutputOption.Both;
@@ -200,6 +201,7 @@ namespace Mesen.Config
 				YuxingDTypeMouse = YuxingDTypeMouse,
 				YuxingOnlineServer = YuxingOnlineServer,
 				FloppyWriteProtected = FloppyWriteProtected,
+				Bt686Board = Bt686Board,
 				VsDualVideoOutput = VsDualVideoOutput,
 				VsDualAudioOutput = VsDualAudioOutput,
 
@@ -350,6 +352,7 @@ namespace Mesen.Config
 		[MarshalAs(UnmanagedType.I1)] public bool YuxingDTypeMouse;
 		[MarshalAs(UnmanagedType.I1)] public bool YuxingOnlineServer;
 		[MarshalAs(UnmanagedType.I1)] public bool FloppyWriteProtected;
+		public Bt686Board Bt686Board;
 		public VsDualOutputOption VsDualVideoOutput;
 		public VsDualOutputOption VsDualAudioOutput;
 
@@ -450,6 +453,14 @@ namespace Mesen.Config
 		Delay = 1,
 		Panning = 2,
 		CombFilter = 3,
+	}
+
+	//The 八通 BT-686's main board: Later = the newer BT040 single board, Earlier = the older
+	//BT686-1 + BT686-3 (the names are kept for settings and recordings)
+	public enum Bt686Board
+	{
+		Later = 0,
+		Earlier = 1
 	}
 
 	public enum VsDualOutputOption

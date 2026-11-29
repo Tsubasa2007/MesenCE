@@ -99,6 +99,10 @@ public:
 	bool IsBbkGame();
 	bool HasSuborFloppy();
 	bool IsTapeCard();
+	bool IsBt686();
+	//The BT-686's main board: -1 for another machine, else bit 0 = the older board (Earlier),
+	//bit 1 = the opened file (a built-in ROM) decides it rather than the setting
+	int GetBt686Board();
 	int GetTapeCardKind();
 	static int ChooseTapeCardKind(const string& path);
 	void InsertTape(const string& path);

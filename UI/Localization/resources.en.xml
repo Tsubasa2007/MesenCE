@@ -3890,6 +3890,16 @@ E
 			<Value ID="ShowDiscMenu">Menu Screens</Value>
 			<Value ID="EjectDisk">Eject Disk</Value>
 			<Value ID="FloppyWriteProtect">Floppy Write-Protected</Value>
+			<Value ID="Bt686Board">BT-686 Main Board</Value>
+			<Value ID="Bt686BoardLater">BT040 single board (newer)</Value>
+			<Value ID="Bt686BoardEarlier">BT686-1 + BT686-3 (older)</Value>
+			<Value ID="Bt686Slot2">Slot 2 (System Card)</Value>
+			<Value ID="Bt686Slot3">Slot 3 (SLOT_D)</Value>
+			<Value ID="CardSlot2">Slot 2</Value>
+			<Value ID="CardSlot3">Slot 3</Value>
+			<Value ID="Bt686Empty">Empty</Value>
+			<Value ID="Bt686RamCard">RAM Card</Value>
+			<Value ID="Bt686AfterReset">after reset</Value>
 			<Value ID="TapePlayPause">Play/Pause Tape</Value>
 			<Value ID="TapeSeekBack">Tape Back 10 Seconds</Value>
 			<Value ID="TapeSeekForward">Tape Forward 10 Seconds</Value>

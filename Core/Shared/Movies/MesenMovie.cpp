@@ -265,6 +265,12 @@ bool MesenMovie::ApplySettings(istream& settingsData)
 	if(consoleType == ConsoleType::Nes && !s.ContainsKey("_nes.SuborFloppyDrive")) {
 		settings->GetNesConfig().SuborFloppyDrive = true;
 	}
+	//A recording from before the BT-686's board could be chosen: the newer board (Later), which is
+	//how such recordings play every card but the two HT-DOS V1.0 ones (they then spoke as the older
+	//board, Earlier, does)
+	if(consoleType == ConsoleType::Nes && !s.ContainsKey("_nes.Bt686Board")) {
+		settings->GetNesConfig().Bt686Board = Bt686Board::Later;
+	}
 
 	return true;
 }

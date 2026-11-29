@@ -1814,6 +1814,16 @@ bank 越小，通常 PNG 文件越少
 			<Value ID="ShowDiscMenu">菜单画面</Value>
 			<Value ID="EjectDisk">弹出磁盘</Value>
 			<Value ID="FloppyWriteProtect">软盘写保护</Value>
+			<Value ID="Bt686Board">BT-686 主板</Value>
+			<Value ID="Bt686BoardLater">BT040 单板（新机型，带内置系统）</Value>
+			<Value ID="Bt686BoardEarlier">BT686-1 + BT686-3（老机型）</Value>
+			<Value ID="Bt686Slot2">插槽二（系统卡）</Value>
+			<Value ID="Bt686Slot3">插槽三（SLOT_D）</Value>
+			<Value ID="CardSlot2">插槽二</Value>
+			<Value ID="CardSlot3">插槽三</Value>
+			<Value ID="Bt686Empty">空</Value>
+			<Value ID="Bt686RamCard">内存卡</Value>
+			<Value ID="Bt686AfterReset">复位后生效</Value>
 			<Value ID="TapePlayPause">播放/暂停磁带</Value>
 			<Value ID="TapeSeekBack">磁带后退 10 秒</Value>
 			<Value ID="TapeSeekForward">磁带前进 10 秒</Value>

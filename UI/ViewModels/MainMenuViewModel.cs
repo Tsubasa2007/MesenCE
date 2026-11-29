@@ -41,6 +41,7 @@ namespace Mesen.ViewModels
 		//the Select Disk window's Change Folder button lets the user point at a folder that has some.
 		private bool IsBbkGame => IsGameRunning && EmuApi.IsNesBbkGame();
 		private bool IsTapeCard => IsGameRunning && EmuApi.IsNesTapeCard();
+		private bool IsBt686 => IsGameRunning && EmuApi.IsNesBt686();
 		private bool IsVsSystemGame => RomInfo.Format == RomFormat.VsSystem || RomInfo.Format == RomFormat.VsDualSystem;
 		private bool IsVsDualSystemGame => RomInfo.Format == RomFormat.VsDualSystem;
 		private List<RecentItem> RecentItems => ConfigManager.Config.RecentFiles.Items;
@@ -301,6 +302,21 @@ namespace Mesen.ViewModels
 						ConfigManager.Config.Nes.ApplyConfig();
 					}
 				},
+
+				//The BT-686's main board - another machine, so a change powers it off and on again - and
+				//the card slots of the BT-686 and the PEC-9388, filled from the cards in the rom's folder
+				//and taking effect at the next reset
+				new MainMenuAction() {
+					ActionType = ActionType.Bt686Board,
+					IsVisible = () => IsBt686,
+					IsEnabled = () => !RecordApi.MoviePlaying() && !RecordApi.MovieRecording(),
+					SubActions = new List<object>() {
+						GetBt686BoardMenuItem(Bt686Board.Later, ActionType.Bt686BoardLater),
+						GetBt686BoardMenuItem(Bt686Board.Earlier, ActionType.Bt686BoardEarlier),
+					}
+				},
+				GetCardSlotMenu(0),
+				GetCardSlotMenu(1),
 
 				new MainMenuAction(EmulatorShortcut.TapePlayPause) {
 					ActionType = ActionType.TapePlayPause,
@@ -818,6 +834,100 @@ namespace Mesen.ViewModels
 						ConfigManager.Config.Video.AspectRatio = aspectRatio;
 					}
 					ConfigManager.Config.Video.ApplyConfig();
+				}
+			};
+		}
+
+		//The board running is ticked. An opened built-in ROM is its own board, so the choice (which
+		//built-in ROM a card runs on) is then shut off
+		private MainMenuAction GetBt686BoardMenuItem(Bt686Board board, ActionType action)
+		{
+			return new MainMenuAction() {
+				ActionType = action,
+				IsSelected = () => {
+					int running = IsBt686 ? EmuApi.GetNesBt686Board() : -1;
+					return running >= 0 ? (Bt686Board)(running & 1) == board : ConfigManager.Config.Nes.Bt686Board == board;
+				},
+				IsEnabled = () => (EmuApi.GetNesBt686Board() & 2) == 0,
+				OnClick = () => {
+					if(ConfigManager.Config.Nes.Bt686Board != board) {
+						ConfigManager.Config.Nes.Bt686Board = board;
+						ConfigManager.Config.Nes.ApplyConfig();
+						LoadRomHelper.PowerCycle();
+					}
+				}
+			};
+		}
+
+		//Asked of the core once per opening of the menu, not once per item
+		private CardSlotInfo _cardSlots = new();
+		private DateTime _cardSlotsTime = DateTime.MinValue;
+		private CardSlotInfo CardSlots
+		{
+			get
+			{
+				if((DateTime.Now - _cardSlotsTime).TotalMilliseconds > 500) {
+					_cardSlots = IsGameRunning ? EmuApi.GetNesCardSlots() : new();
+					_cardSlotsTime = DateTime.Now;
+				}
+				return _cardSlots;
+			}
+		}
+
+		private bool HasCardSlots => IsGameRunning && CardSlots.Machine.Length > 0;
+
+		private static string DescribeCardSlotChoice(int choice, string name)
+		{
+			return choice switch {
+				-2 => ResourceHelper.GetEnumText(ActionType.Bt686Empty),
+				-1 => ResourceHelper.GetEnumText(ActionType.Bt686RamCard),
+				_ => name
+			};
+		}
+
+		//Slots 2 and 3 on both machines: the BT-686's system card slot and SLOT_D (with its RAM card),
+		//the PEC-9388's two card slots
+		private MainMenuAction GetCardSlotMenu(int slot)
+		{
+			List<object> items = new() {
+				GetCardSlotChoice(slot, -2, ActionType.Bt686Empty),
+				GetCardSlotChoice(slot, -1, ActionType.Bt686RamCard),
+				new ContextMenuSeparator() { IsVisible = () => HasCardSlots && CardSlots.Cards.Count > 0 },
+			};
+			for(int i = 0; i < 40; i++) {
+				items.Add(GetCardSlotChoice(slot, i, ActionType.Custom));
+			}
+			return new MainMenuAction() {
+				ActionType = slot == 0 ? ActionType.Bt686Slot2 : ActionType.Bt686Slot3,
+				DynamicText = () => {
+					CardSlotInfo info = CardSlots;
+					ActionType label = info.Machine == "bt686"
+						? (slot == 0 ? ActionType.Bt686Slot2 : ActionType.Bt686Slot3)
+						: (slot == 0 ? ActionType.CardSlot2 : ActionType.CardSlot3);
+					CardSlot s = info.Slots[slot];
+					string text = ResourceHelper.GetEnumText(label) + ": " + DescribeCardSlotChoice(s.Now, s.NowName);
+					if(s.Next != s.Now || s.NextName != s.NowName) {
+						text += " → " + DescribeCardSlotChoice(s.Next, s.NextName) + " (" + ResourceHelper.GetEnumText(ActionType.Bt686AfterReset) + ")";
+					}
+					return text;
+				},
+				IsVisible = () => HasCardSlots,
+				IsEnabled = () => !RecordApi.MoviePlaying() && !RecordApi.MovieRecording(),
+				SubActions = items
+			};
+		}
+
+		private MainMenuAction GetCardSlotChoice(int slot, int choice, ActionType action)
+		{
+			return new MainMenuAction() {
+				ActionType = action,
+				DynamicText = choice >= 0 ? () => choice < CardSlots.Cards.Count ? CardSlots.Cards[choice] : "" : null,
+				//The RAM card is the BT-686's alone
+				IsVisible = () => choice == -2 || (choice == -1 ? CardSlots.Machine == "bt686" : choice < CardSlots.Cards.Count),
+				IsSelected = () => CardSlots.Slots[slot].Next == choice,
+				OnClick = () => {
+					EmuApi.SetNesCardSlot(slot, choice);
+					_cardSlotsTime = DateTime.MinValue;
 				}
 			};
 		}
