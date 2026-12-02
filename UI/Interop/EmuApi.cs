@@ -224,7 +224,7 @@ namespace Mesen.Interop
 		}
 
 		[DllImport(DllPath, EntryPoint = "GetNesCardSlots")] private static extern void GetNesCardSlotsWrapper(IntPtr outList, Int32 maxLength);
-		//The two card slots (2 and 3) of the BT-686 or the PEC-9388, now and after the next reset, and the
+		//The two card slots (2 and 3) of the BT-686, PEC-9388 or PEC-9588, now and after the next reset, and the
 		//cards in the rom's folder. Machine is empty for any other machine.
 		public static CardSlotInfo GetNesCardSlots()
 		{
@@ -444,7 +444,7 @@ namespace Mesen.Interop
 
 	public class CardSlotInfo
 	{
-		//"bt686", "pec9388" or empty
+		//"bt686", "pec9388", "pec9588" or empty
 		public string Machine = "";
 		public CardSlot[] Slots = { new(-2, "", -2, ""), new(-2, "", -2, "") };
 		public List<string> Cards = new();

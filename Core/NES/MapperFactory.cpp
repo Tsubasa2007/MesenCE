@@ -873,12 +873,12 @@ unique_ptr<BaseMapper> MapperFactory::InitializeFromFile(NesConsole* console, Vi
 				default: break;
 			}
 		}
-		//The PEC-9388 likewise: its character card and the cards in slots 2 and 3 (see DongdaPec586::Assemble)
+		//The PEC-9388 and PEC-9588 likewise: the main ROM and the cards in slots 2 and 3 (see DongdaPec586::Assemble)
 		DongdaPec586::Layout pecLayout;
-		bool isPec9388 = false;
+		bool isPecWithSlots = false;
 		if(romData.Info.MapperID == 257) {
 			switch(DongdaPec586::Assemble(romFile, romData, pecLayout)) {
-				case DongdaPec586::AssembleResult::Ready: isPec9388 = true; break;
+				case DongdaPec586::AssembleResult::Ready: isPecWithSlots = true; break;
 				case DongdaPec586::AssembleResult::Failed: result = LoadRomResult::Failure; return nullptr;
 				default: break;
 			}
@@ -892,7 +892,7 @@ unique_ptr<BaseMapper> MapperFactory::InitializeFromFile(NesConsole* console, Vi
 					bt686->SetLayout(bt686Layout);
 				}
 			}
-			if(isPec9388) {
+			if(isPecWithSlots) {
 				if(DongdaPec586* pec = dynamic_cast<DongdaPec586*>(mapper.get())) {
 					pec->SetLayout(pecLayout);
 				}

@@ -10,10 +10,10 @@
 #include "Utilities/VirtualFile.h"
 
 //Cards in slots, for the machines whose software comes on cards and whose dumps are one chip to a
-//file - the 八通 BT-686 and the Pyramid PEC-9388. The file opened is the machine's main ROM (its
-//slots empty) or a card (in its slot, on a main ROM found beside it); the Game menu fills the
-//slots from the compatible cards in the same folder, each change taking effect at the next reset,
-//as swapping a card waits for the machine to be switched off.
+//file - the 八通 BT-686 and the Pyramid PEC-9388 and PEC-9588. The file opened is the machine's
+//main ROM (its slots empty) or a card (in its slot, on a main ROM found beside it); the Game menu
+//fills the slots from the compatible cards in the same folder, each change taking effect at the
+//next reset, as swapping a card waits for the machine to be switched off.
 //
 //What a file is to a machine is the machine's to say (a Classifier); everything else - reading a
 //card's file, finding cards and main ROMs in a folder by their contents, the slots' contents
@@ -240,7 +240,7 @@ public:
 	Slot Initial[2];
 	//The file the machine was opened from - the emulator has it only once the mapper is built
 	string RomPath;
-	//The machine's name for the folder scan's cache and the menu ("bt686", "pec9388")
+	//The machine's name for the folder scan's cache and the menu ("bt686", "pec9388", "pec9588")
 	string Machine;
 	bool OffersRamCard = false;
 	CardSlots::Classifier Classify;

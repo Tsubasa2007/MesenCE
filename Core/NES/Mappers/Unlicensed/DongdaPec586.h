@@ -79,6 +79,14 @@
 //card against a checksum kept in its $FFFE/$FFFF, copies a page of start-up code into RAM and the
 //title characters into the pattern table, and jumps to the code. (The PEC-586's copy of that code
 //has the checks and the decoding NOPed out, so it cannot load these cards.)
+//The PEC-9588 has slots 2 and 3 as well, picked with the same $5000 values and banked the same way,
+//but loads nothing: its menu's slot entries write $30 or $50, check for $16 at the card's $FFF9
+//(restarting the machine without it) and jump through the card's reset vector with that value
+//still in A. A card keeps the value and ORs its bank numbers into it, so it runs from either slot.
+//Its cards (one known, a 256KB PB learning card) call the machine's own ROM with $5000 = 0, so they
+//work only on a PEC-9588, and the PEC-9388's only on a PEC-9388 ($FF at $FFF9). They are put in as
+//the PEC-9388's are; a card opened on its own goes in slot 2 on a PEC-9588 ROM found beside it,
+//the cartridge's if it is there.
 //
 //Protection chip (measured on a PEC-9388 with test code run from RAM): every $54xx write steps a
 //small state machine on bits 7, 6 and 4 of the value, and reads of the block give its answer in
@@ -125,9 +133,10 @@ public:
 
 private:
 	//The PEC-9588 cartridge and the system card (see the header)
+	static constexpr uint32_t Pec9588CartridgeCrc = 0xFE31765B;
 	static bool Is9588(uint32_t prgCrc)
 	{
-		return prgCrc == 0xFE31765B || prgCrc == 0x8E6B53DA;
+		return prgCrc == Pec9588CartridgeCrc || prgCrc == 0x8E6B53DA;
 	}
 
 	//PEC-9388 main ROMs, with and without the protected loader: their CPU's LXA constant (see the header)
@@ -264,8 +273,8 @@ private:
 	uint8_t _kbdColumn = 0;
 	uint8_t _kbdLast = 0;
 
-	//The PEC-9388's card slots 2 and 3 (see CardSlotSet), and the main ROM's CRC32 - the opened
-	//file's, or the character card's under a card opened on its own
+	//The PEC-9388's and PEC-9588's card slots 2 and 3 (see CardSlotSet), and the main ROM's CRC32 -
+	//the opened file's, or the main ROM's under a card opened on its own
 	CardSlotSet _cardSet;
 	bool _hasCardSlots = false;
 	uint32_t _mainCrc = 0;
@@ -367,9 +376,13 @@ protected:
 		_is9588 = Is9588(crc);
 		_zecheng = IsZechengCart(crc);
 		_zechengKeyboard = HasZechengKeyboard(crc);
-		_hasCardSlots = Is9388(crc);
-		if(_hasCardSlots) {
+		_hasCardSlots = Is9388(crc) || _is9588;
+		if(Is9388(crc)) {
 			_console->GetCpu()->SetLxaMagic(0xEE);
+		}
+		if(_hasCardSlots) {
+			_cardSet.Machine = _is9588 ? "pec9588" : "pec9388";
+			_cardSet.Classify = _is9588 ? Classify9588 : Classify9388;
 			for(int slot : _cardSet.PowerOn()) {
 				MessageManager::DisplayMessage("PEC", "The card in slot " + std::to_string(slot + 2) + " could not be read: " + CardSlots::DisplayPath(CardSlots::Remembered.Paths[slot]));
 			}
@@ -396,12 +409,11 @@ protected:
 	void Reset(bool softReset) override
 	{
 		BaseMapper::Reset(softReset);
-		//RESET leaves a slot card in: the cards load, show their title and wait, and the button
-		//then starts them from their own reset vector (the 128KB card's points into the RAM its
-		//loader filled); their way back to the machine is $5000 = 0 and JMP ($FFFC). The PEC-9588
-		//loads nothing: its menu picks slot 2/3 with the same values, checks for $16 at the card's
-		//$FFF9 and jumps through the card's reset vector, or restarts the machine
-		//The cards chosen since the last reset go in now
+		//RESET leaves a PEC-9388 slot card in: the cards load, show their title and wait, and the
+		//button then starts them from their own reset vector (the 128KB card's points into the RAM
+		//its loader filled); their way back to the machine is $5000 = 0 and JMP ($FFFC). The
+		//PEC-9588 loads nothing and starts its cards from the menu (see the header): RESET is the
+		//machine's. The cards chosen since the last reset go in now.
 		if(_hasCardSlots) {
 			_cardSet.ApplyPending();
 		}
@@ -515,17 +527,20 @@ protected:
 		}
 	}
 
-	//The PEC-9388's cards known by their CRC32, each with the slot it was dumped from: two editor
-	//cards in slot 2 (the older 96KB, the first three of its four banks, and its 128KB successor),
-	//a lesson card and a knowledge card in slot 3 (the knowledge card has no loader header, and no
-	//menu entry starts it)
+	//The cards known by their CRC32, each with its machine and the slot it goes in when opened on
+	//its own. PEC-9388, the slot each was dumped from: two editor cards in slot 2 (the older 96KB,
+	//the first three of its four banks, and its 128KB successor), a lesson card and a knowledge card
+	//in slot 3 (the knowledge card has no loader header, and no menu entry starts it). PEC-9588: the
+	//PB learning card, which runs from either slot.
 	struct KnownCard
 	{
 		uint32_t Crc;
+		bool For9588;
 		int Slot;
 	};
 	static constexpr KnownCard KnownCards[] = {
-		{ 0xD80550AE, 0 }, { 0xB16E4F14, 0 }, { 0x875BF4A7, 1 }, { 0x2BCD4E88, 1 }
+		{ 0xD80550AE, false, 0 }, { 0xB16E4F14, false, 0 }, { 0x875BF4A7, false, 1 }, { 0x2BCD4E88, false, 1 },
+		{ 0xE44AC322, true, 0 }
 	};
 	static constexpr uint32_t T1037Crc = 0xA385B194;
 
@@ -539,14 +554,26 @@ protected:
 		return nullptr;
 	}
 
-	static CardSlots::FileRole Classify(vector<uint8_t>& prg, bool& exact)
+	static CardSlots::FileRole Classify(vector<uint8_t>& prg, bool for9588)
 	{
 		uint32_t crc = CRC32::GetCRC(prg.data(), prg.size());
-		exact = true;
-		if(Is9388(crc)) {
+		if(for9588 ? Is9588(crc) : Is9388(crc)) {
 			return CardSlots::FileRole::MainRom;
 		}
-		return FindCard(crc) ? CardSlots::FileRole::Card : CardSlots::FileRole::None;
+		const KnownCard* card = FindCard(crc);
+		return card && card->For9588 == for9588 ? CardSlots::FileRole::Card : CardSlots::FileRole::None;
+	}
+
+	static CardSlots::FileRole Classify9388(vector<uint8_t>& prg, bool& exact)
+	{
+		exact = true;
+		return Classify(prg, false);
+	}
+
+	static CardSlots::FileRole Classify9588(vector<uint8_t>& prg, bool& exact)
+	{
+		exact = true;
+		return Classify(prg, true);
 	}
 
 	//A card reads in whole 32KB banks: a short one is filled out with $FF (see MapCard)
@@ -599,7 +626,7 @@ public:
 	DongdaPec586()
 	{
 		_cardSet.Machine = "pec9388";
-		_cardSet.Classify = Classify;
+		_cardSet.Classify = Classify9388;
 		_cardSet.Prepare = PadCard;
 	}
 
@@ -610,34 +637,36 @@ public:
 		uint32_t MainCrc = 0;
 	};
 
-	enum class AssembleResult { NotPec9388, Ready, Failed };
+	enum class AssembleResult { NoSlots, Ready, Failed };
 
-	//The PEC-9388 put together before the mapper is built: a character card opened is the machine
-	//with its card slots empty (or as an older file has them); a card opened goes in its slot on a
-	//character card from the card's folder, the folder above or Mesen's own - the T1037 if there is
-	//one. Other PEC files are left as they are.
+	//A PEC-9388 or PEC-9588 put together before the mapper is built: its main ROM opened is the
+	//machine with its card slots empty (or as an older file has them); a card opened goes in its
+	//slot on a main ROM from the card's folder, the folder above or Mesen's own - for a PEC-9388
+	//card the T1037 if there is one, for a PEC-9588 card the cartridge's. Other PEC files are left
+	//as they are.
 	static AssembleResult Assemble(VirtualFile& romFile, RomData& romData, Layout& layout)
 	{
 		uint32_t crc = romData.Info.Hash.PrgCrc32;
 		layout.RomPath = romFile.GetFilePath();
-		if(Is9388(crc)) {
+		if(Is9388(crc) || Is9588(crc)) {
 			layout.MainCrc = crc;
 			ReadOlderCards(romFile, layout.Slots);
 			return AssembleResult::Ready;
 		}
 		const KnownCard* card = FindCard(crc);
 		if(!card) {
-			return AssembleResult::NotPec9388;
+			return AssembleResult::NoSlots;
 		}
 
 		vector<uint8_t> mainRom;
 		string romFolder = FolderUtilities::GetFolderName(layout.RomPath);
+		uint32_t preferred = card->For9588 ? Pec9588CartridgeCrc : T1037Crc;
 		for(string& folder : CardSlots::MainRomFolders(romFolder)) {
-			CardSlots::FolderScan scan = CardSlots::ScanFolder(folder, "pec9388", Classify);
+			CardSlots::FolderScan scan = card->For9588 ? CardSlots::ScanFolder(folder, "pec9588", Classify9588) : CardSlots::ScanFolder(folder, "pec9388", Classify9388);
 			string chosen;
 			for(string& path : scan.MainRoms) {
 				vector<uint8_t> prg;
-				if(CardSlots::ReadPrg(path, prg) && (chosen.empty() || CRC32::GetCRC(prg.data(), prg.size()) == T1037Crc)) {
+				if(CardSlots::ReadPrg(path, prg) && (chosen.empty() || CRC32::GetCRC(prg.data(), prg.size()) == preferred)) {
 					chosen = path;
 					mainRom = std::move(prg);
 				}
@@ -648,7 +677,9 @@ public:
 			}
 		}
 		if(mainRom.empty()) {
-			MessageManager::DisplayMessage("PEC", "No PEC-9388 main ROM (character card) beside the card: " + romFolder);
+			MessageManager::DisplayMessage("PEC", card->For9588
+				? "No PEC-9588 ROM beside the card: " + romFolder
+				: "No PEC-9388 main ROM (character card) beside the card: " + romFolder);
 			return AssembleResult::Failed;
 		}
 
