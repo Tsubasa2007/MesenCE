@@ -13,6 +13,7 @@
 #include "NES/Mappers/Bbk/PcFdc.h"
 #include "NES/Mappers/Yuxing/YuxingModem.h"
 #include "NES/Mappers/Yuxing/YuxingVcdDrive.h"
+#include "NES/Mappers/Unlicensed/AudioTape.h"
 #include "NES/NesControlManager.h"
 #include "Shared/BaseControlManager.h"
 #include "Shared/MessageManager.h"
@@ -20,6 +21,7 @@
 #include "Shared/SystemActionManager.h"
 #include "Shared/Interfaces/INotificationListener.h"
 #include "Utilities/FolderUtilities.h"
+#include "Utilities/Audio/AudioFileReader.h"
 #include "Utilities/Serializer.h"
 
 //YuXing (裕兴) learning machine / VCD player - iNES mapper 169.
@@ -91,6 +93,9 @@ private:
 					case EmulatorShortcut::FdsEjectDisk: _mapper->EjectDisc(); break;
 					case EmulatorShortcut::FdsInsertNextDisk: _mapper->InsertNextDisc(); break;
 					case EmulatorShortcut::FdsInsertDiskNumber: _mapper->InsertDisc(params->Param); break;
+					case EmulatorShortcut::TapePlayPause: _mapper->TapePlayPause(); break;
+					case EmulatorShortcut::TapeSeekBack: _mapper->TapeSeek(-10); break;
+					case EmulatorShortcut::TapeSeekForward: _mapper->TapeSeek(10); break;
 					default: break;
 				}
 			}
@@ -321,6 +326,18 @@ private:
 	//vector.
 	void Reset(bool softReset) override
 	{
+		if(softReset && IsGameCard()) {
+			//Once a game is in, the reset button starts it again; a power cycle clears the DRAM
+			_gameCardRunning = (_gameCardLoaded || _gameCardRunning) && HasLoadedGame();
+			_gameCardLoading = false;
+			_gameCardLoaded = false;
+			_tapeEnded = false;
+			if(_gameCardRunning) {
+				_reg5500 = 0x20;
+				MapCram8k(0);
+				UpdatePrgMapping();
+			}
+		}
 		if(softReset && _type == YuxingType::Huatong) {
 			_huatongLatches = 0x0F;
 			_reg4800 = 0;
@@ -717,7 +734,14 @@ private:
 			return;
 		}
 
-		if(_reg5500 & 0x04) {
+		if(_gameCardRunning && !(_reg5500 & 0x04)) {
+			MapRom16k(4, 0);
+			if((_reg5500 & 0x22) == 0x20) {
+				MapPram16k(6, 0);
+			} else {
+				MapRom16k(6, 1);
+			}
+		} else if(_reg5500 & 0x04) {
 			if(_type == YuxingType::V50) {
 				//V5.0 runs loaded software out of ROM, not DRAM
 				MapRom16k(4, 0x20 | _reg8000);
@@ -817,9 +841,109 @@ protected:
 	bool EnableCpuClockHook() override { return true; }
 	bool EnableVramAddressHook() override { return true; }
 
+	//The YuXing universal game card: a 32KB cartridge for this machine that loads a
+	//game from cassette into the machine's DRAM and runs it from there.
+	//- The cassette comes in on $4016 bit 1, the Famicom data recorder's line, as plain FSK
+	//  (2KHz/1KHz) that the card times in software. The player runs free: no motor control.
+	//- With $5500 bit 1 set and bit 2 clear, stores to $8000-$FFFF land in the 16KB DRAM page the
+	//  bank latch holds while reads stay on the card's ROM. That is how the card writes the game.
+	//- When the game is in, DRAM page 0 holds its vectors. The machine then starts it with the
+	//  card's first 16KB at $8000 and DRAM page 0 at $C000 for as long as $5500 keeps bit 5 set
+	//  and bit 1 clear. The only working implementation (VirtuaNESex) starts it with a CPU reset
+	//  when the tape runs out; here it is a reset too, by the reset button or once the tape has
+	//  run out AND the card is done. The card is not done at the end of the tape: it still has
+	//  the game's last 1KB of patterns to put in $1C00-$1FFF, where its own loading screen's
+	//  tiles were, and it writes $5500 = $20 when it has. Its power-on code writes $20 as well,
+	//  and leaves a vector in page 0 that looks just as good, so neither says a game is in:
+	//  what does is the store mode ($22) set while the tape plays, then $20.
+	static constexpr uint32_t GameCardPrgCrc = 0x18B0CEE1;
+	bool _gameCardRunning = false;
+	bool _gameCardLoading = false;
+	bool _gameCardLoaded = false;
+	bool _tapeEnded = false;
+	shared_ptr<AudioTape> _tape;
+	bool _tapeChecked = false;
+	bool _tapePlaying = false;
+	uint64_t _tapeTick = 0;
+	uint32_t _tapeAcc = 0;
+
+	bool IsGameCard() { return _romInfo.Hash.PrgCrc32 == GameCardPrgCrc; }
+
+	//A reset vector into $8000-$FFFE in DRAM page 0 - necessary, not sufficient (see above)
+	bool HasLoadedGame()
+	{
+		uint16_t vector = (uint16_t)(_workRam[0x3FFC] | (_workRam[0x3FFD] << 8));
+		return vector >= 0x8000 && vector != 0xFFFF;
+	}
+
+	//"<rom name>.<audio>" beside the rom goes in the player at power-on, stopped: the card
+	//only listens once a game number is picked, and the tape's leader is short
+	void CheckForTape()
+	{
+		string romPath = _emu->GetRomInfo().RomFile.GetFilePath();
+		if(romPath.empty()) {
+			return;
+		}
+		_tapeChecked = true;
+		string baseName = FolderUtilities::GetFilename(romPath, false);
+		for(const string& ext : AudioFileReader::GetExtensions()) {
+			string path = FolderUtilities::CombinePath(FolderUtilities::GetFolderName(romPath), baseName + ext);
+			if(ifstream(path)) {
+				_tape = AudioTape::Open(path);
+				_tapeTick = 0;
+				_tapePlaying = false;
+				MessageManager::Log("[Tape] Loaded " + path);
+				return;
+			}
+		}
+	}
+
+	void ClockTape()
+	{
+		if(!_tapeChecked) {
+			CheckForTape();
+		}
+		if(!_tape || !_tapePlaying) {
+			return;
+		}
+		uint32_t clockRate = NesConstants::GetClockRate(_console->GetRegion());
+		_tapeAcc += AudioTape::TickRate;
+		while(_tapeAcc >= clockRate) {
+			_tapeAcc -= clockRate;
+			_tapeTick++;
+		}
+		if(_tape->IsPast(_tapeTick)) {
+			_tapePlaying = false;
+			_tapeEnded = true;
+			MessageManager::DisplayMessage("Tape", "Tape ended");
+			StartLoadedGame();
+		}
+	}
+
+	void TrackGameCardLoad(uint8_t value)
+	{
+		if((value & 0x06) == 0x02 && _tapePlaying) {
+			_gameCardLoading = true;
+		} else if(value == 0x20 && _gameCardLoading && HasLoadedGame()) {
+			_gameCardLoading = false;
+			_gameCardLoaded = true;
+			StartLoadedGame();
+		}
+	}
+
+	void StartLoadedGame()
+	{
+		if(_tapeEnded && _gameCardLoaded && !_gameCardRunning) {
+			_emu->GetSystemActionManager()->Reset();
+		}
+	}
+
 	void ProcessCpuClock() override
 	{
 		BaseProcessCpuClock();
+		if(IsGameCard()) {
+			ClockTape();
+		}
 		_fdc.Clock();
 		_lpcAudio->Clock();
 		_printer.Clock();
@@ -1012,6 +1136,9 @@ protected:
 				if(addr == 0x4016 && !_vcdMode && !_driveLink && IsPrinterSelected()) {
 					value |= 0x02;
 				}
+				if(addr == 0x4016 && _tapePlaying && _tape && _tape->GetBit(_tapeTick)) {
+					value |= 0x02;
+				}
 				if(UsesXtKeyboard()) {
 					value |= (addr == 0x4016) ? XtRead4016() : XtRead4017();
 				}
@@ -1178,6 +1305,9 @@ protected:
 				_reg5500 = value;
 				UpdateSplitMode();
 				UpdatePrgMapping();
+				if(IsGameCard()) {
+					TrackGameCardLoad(value);
+				}
 				break;
 
 			case 0x5501:
@@ -1225,6 +1355,12 @@ protected:
 
 		if(_mmc3Mode) {
 			Mmc3Write(addr, value);
+			return;
+		}
+
+		if(IsGameCard() && (_reg5500 & 0x06) == 0x02) {
+			//The game card writes the game it loads through its own ROM window
+			_workRam[((uint32_t)(_reg8000 & _pramMask) * 0x4000) + (addr & 0x3FFF)] = value;
 			return;
 		}
 
@@ -1755,6 +1891,53 @@ public:
 
 	uint32_t GetDiskCount() { return (uint32_t)GetDiskFileList().size(); }
 
+	bool HasTapePlayer() { return IsGameCard(); }
+
+	//Putting a tape in starts it from the beginning, as pressing play on a rewound cassette does
+	void InsertTape(const string& path)
+	{
+		if(!IsGameCard()) {
+			return;
+		}
+		auto lock = _emu->AcquireLock();
+		_tapeChecked = true;
+		_tape = AudioTape::Open(path);
+		_tapeTick = 0;
+		_tapeAcc = 0;
+		_tapePlaying = true;
+		_tapeEnded = false;
+		MessageManager::DisplayMessage("Tape", "Playing " + FolderUtilities::GetFilename(path, true));
+	}
+
+	void TapePlayPause()
+	{
+		if(!IsGameCard()) {
+			return;
+		}
+		auto lock = _emu->AcquireLock();
+		if(!_tape) {
+			return;
+		}
+		if(!_tapePlaying && _tape->IsPast(_tapeTick)) {
+			_tapeTick = 0;
+		}
+		_tapePlaying = !_tapePlaying;
+		MessageManager::DisplayMessage("Tape", _tapePlaying ? "Play" : "Pause");
+	}
+
+	void TapeSeek(int seconds)
+	{
+		if(!IsGameCard()) {
+			return;
+		}
+		auto lock = _emu->AcquireLock();
+		if(!_tape) {
+			return;
+		}
+		int64_t tick = (int64_t)_tapeTick + (int64_t)seconds * AudioTape::TickRate;
+		_tapeTick = (uint64_t)std::max<int64_t>(tick, 0);
+	}
+
 	//Whichever medium is loaded; the floppy wins when both are, since it is the one that
 	//can be swapped while the machine runs
 	//The image in the disc drive, for a front end that wants to look inside it - see
@@ -2078,6 +2261,7 @@ public:
 		SV(_lpcAudio);
 		SV(_printer); SV(_lptLast); SV(_lptShift); SV(_modem); SV(_modemIrq);
 		SV(_fdc);
+		SV(_tapePlaying); SV(_tapeTick); SV(_tapeAcc); SV(_gameCardRunning); SV(_gameCardLoading); SV(_gameCardLoaded); SV(_tapeEnded);
 		_vcd.Serialize(s);
 
 		if(!s.IsSaving()) {

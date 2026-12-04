@@ -995,13 +995,18 @@ int NesConsole::GetBt686Board()
 
 bool NesConsole::IsTapeCard()
 {
-	return dynamic_cast<PlqAvCard*>(_mapper.get()) != nullptr;
+	YuxingMapper* yuxing = dynamic_cast<YuxingMapper*>(_mapper.get());
+	return dynamic_cast<PlqAvCard*>(_mapper.get()) != nullptr || (yuxing && yuxing->HasTapePlayer());
 }
 
 int NesConsole::GetTapeCardKind()
 {
-	PlqAvCard* card = dynamic_cast<PlqAvCard*>(_mapper.get());
-	return card ? card->GetCardKind() : 0;
+	if(PlqAvCard* card = dynamic_cast<PlqAvCard*>(_mapper.get())) {
+		return card->GetCardKind();
+	}
+	//The YuXing game card - it takes any tape, so the UI never swaps it for another card
+	YuxingMapper* yuxing = dynamic_cast<YuxingMapper*>(_mapper.get());
+	return yuxing && yuxing->HasTapePlayer() ? 3 : 0;
 }
 
 int NesConsole::ChooseTapeCardKind(const string& path)
@@ -1013,6 +1018,8 @@ void NesConsole::InsertTape(const string& path)
 {
 	if(PlqAvCard* card = dynamic_cast<PlqAvCard*>(_mapper.get())) {
 		card->InsertTape(path);
+	} else if(YuxingMapper* yuxing = dynamic_cast<YuxingMapper*>(_mapper.get())) {
+		yuxing->InsertTape(path);
 	}
 }
 
