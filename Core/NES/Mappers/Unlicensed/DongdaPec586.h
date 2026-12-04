@@ -33,7 +33,9 @@
 //   The reference emulator tests the whole byte for that last case (>= $6C), but the BIOS
 //   only ever writes $6C itself, while the built-in turtle graphics write $EB - $6B plus the
 //   bitmap bit - and run on in $C000-$FFFF. It boots like an Apple II, from the top of the ROM.
-// - bits 4-3 both set: horizontal mirroring, otherwise vertical.
+// - bits 4-3 both set: horizontal mirroring, otherwise vertical (a tank game on the PEC-586 starts
+//   with $58 and needs horizontal). A PEC-9588 slot card wires the nametables itself, the other way
+//   round: bit 3 set is vertical, clear horizontal (the same game on the 256KB learning card starts with $35).
 // - bit 7: the bitmap mode below.
 //$5300 (PEC-586/686F) and $5500 (PEC-9588) bit 2 is the cassette input, $5100 bit 0 its
 //output and the printer strobe, $5200 the printer data; none of them are connected here.
@@ -335,7 +337,13 @@ private:
 			}
 		}
 
-		SetMirroringType((reg & 0x18) == 0x18 ? MirroringType::Horizontal : MirroringType::Vertical);
+		bool horizontal = (reg & 0x18) == 0x18;
+		if(_cardSlot && _is9588) {
+			//The 256KB learning card sets bit 3 only for its platform game (vertical); its chess and
+			//tank games need horizontal and show garbage or lose their title screen without it
+			horizontal = !(reg & 0x08);
+		}
+		SetMirroringType(horizontal ? MirroringType::Horizontal : MirroringType::Vertical);
 		_console->GetPpu()->SetSpriteColorShift(reg & 0x80);
 	}
 
