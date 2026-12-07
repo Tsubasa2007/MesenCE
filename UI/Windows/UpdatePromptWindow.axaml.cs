@@ -16,7 +16,7 @@ namespace Mesen.Windows
 		private UpdatePromptViewModel _model;
 
 		[Obsolete("For designer only")]
-		public UpdatePromptWindow() : this(new(new(), new())) { }
+		public UpdatePromptWindow() : this(new("bbk-2026-01-01", new DateTime(2026, 1, 1), true, "", null)) { }
 
 		public UpdatePromptWindow(UpdatePromptViewModel model)
 		{

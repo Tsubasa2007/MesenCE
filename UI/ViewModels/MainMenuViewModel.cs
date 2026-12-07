@@ -1561,7 +1561,7 @@ namespace Mesen.ViewModels
 					return;
 				}
 
-				if(updateInfo.LatestVersion > updateInfo.InstalledVersion) {
+				if(updateInfo.IsNewer) {
 					Dispatcher.UIThread.Post(async () => {
 						UpdatePromptWindow updatePrompt = new UpdatePromptWindow(updateInfo);
 						if(await updatePrompt.ShowCenteredDialog<bool>(mainWindow) == true) {
