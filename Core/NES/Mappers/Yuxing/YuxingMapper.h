@@ -1320,7 +1320,14 @@ protected:
 				//builds its own tiles drops out of the mode for a moment just after starting,
 				//to point the window at a bank, and counted as loaded data its pattern tables
 				//went read-only and every tile it wrote was lost.
-				if((value & 0x80) == 0 && !_mmc3Mode) {
+				//Only a loader counts, and a loader runs from the console's RAM - it has to, as
+				//it pages the windows its own code would otherwise sit in. The BIOS pages video
+				//RAM from its ROM for its own screens: at power-on it fills all sixteen banks
+				//with the desktop's graphics. Counted, that left every program the desktop
+				//starts from ROM with read-only pattern tables, and its drawing program, which
+				//builds its tiles, waited forever on a screen with none (a sprite-0 hit over an
+				//empty background).
+				if((value & 0x80) == 0 && !_mmc3Mode && _console->GetCpu()->GetPC() < 0x2000) {
 					uint8_t loaded = (uint8_t)(Swap5((uint8_t)(value & _cramMask)) + 1);
 					if(loaded > _cramLoaded) {
 						_cramLoaded = loaded;
@@ -1355,6 +1362,16 @@ protected:
 
 		if(_mmc3Mode) {
 			Mmc3Write(addr, value);
+			//The bank latch hears the write as well while it is switched to ($4800 bit 5): the
+			//clone taking the window does not take the latch's place on the bus. A program the
+			//desktop started from ROM leaves the clone by writing the latch first and then
+			//jumping into the desktop where the latch puts it back; with the latch deaf in this
+			//mode it came back to an empty bank and ran into zero page (a white screen after
+			//quitting the drawing program). The program's own register writes go through the
+			//latch too, which is why it sets the latch last.
+			if((_reg5500 & 0x04) && (_reg4800 & 0x20) && _type != YuxingType::V50) {
+				_reg8000 = value & _pramMask;
+			}
 			return;
 		}
 
