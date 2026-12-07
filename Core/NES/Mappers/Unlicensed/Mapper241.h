@@ -91,7 +91,7 @@ protected:
 	void Reset(bool softReset) override
 	{
 		BaseMapper::Reset(softReset);
-		if(softReset && SuborCarts::IsSuborCart(_romInfo.Hash.CartPrgCrc32)) {
+		if(softReset && SuborCarts::IsSuborMachine(_romInfo)) {
 			SelectPrgPage(0, 0);
 		}
 		if(_lpcAudio) {

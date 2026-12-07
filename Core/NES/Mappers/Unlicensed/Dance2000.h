@@ -185,7 +185,7 @@ protected:
 		AddRegisterRange(0x5000, 0x5FFF, MemoryOperation::Write);
 		RemoveRegisterRange(0x8000, 0xFFFF, MemoryOperation::Write);
 
-		_isSuborCart = SuborCarts::IsSuborCart(_romInfo.Hash.CartPrgCrc32);
+		_isSuborCart = SuborCarts::IsSuborMachine(_romInfo);
 		_printerAlways = SuborCarts::HasPrinterAlways(_romInfo.Hash.CartPrgCrc32);
 		_hasFloppy = SuborCarts::HasFloppyDrive(_romInfo.Hash.CartPrgCrc32) && _console->GetNesConfig().SuborFloppyDrive;
 		if(_hasFloppy) {

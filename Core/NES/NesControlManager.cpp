@@ -150,7 +150,7 @@ shared_ptr<BaseControlDevice> NesControlManager::CreateControllerDevice(Controll
 			//the full keyboard but has the extended one's Alt.
 			NesRomInfo romInfo = _console->GetMapper()->GetRomInfo();
 			uint32_t cartCrc = romInfo.Hash.CartPrgCrc32;
-			bool isSuborCart = SuborCarts::IsSuborCart(cartCrc);
+			bool isSuborCart = SuborCarts::IsSuborMachine(romInfo);
 			bool reduced = YuxingMapper::IsV10OrV11(romInfo.Hash.PrgCrc32) || isSuborCart;
 			bool mouseOnBit0 = SuborCarts::HasPs2Mouse(cartCrc) || SuborCarts::HasSerialMouseOnPort2(cartCrc);
 			bool bt686 = dynamic_cast<HuatongBt686*>(_console->GetMapper()) != nullptr;

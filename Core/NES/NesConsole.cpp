@@ -1277,7 +1277,7 @@ void NesConsole::InitializeInputDevices(GameInputType inputType, GameSystem syst
 		//The keyboard alone, both joypads still plugged in
 		log("[Input] Subor keyboard connected");
 		expDevice = ControllerType::SuborKeyboard;
-	} else if(inputType == GameInputType::SuborKeyboardMouse1) {
+	} else if(inputType == GameInputType::SuborKeyboardMouse1 || inputType == GameInputType::SuborKeyboardMouse2) {
 		if(dynamic_cast<Sb2kMapper*>(mapper)) {
 			//The SB-2000 has a PS/2-style keyboard and an HT6513B serial mouse, both
 			//wired to the mapper's extension registers rather than $4016/$4017
@@ -1358,7 +1358,7 @@ void NesConsole::InitializeInputDevices(GameInputType inputType, GameSystem syst
 			port1 = ControllerType::NesController;
 			port2 = ControllerType::NesController;
 			expDevice = ControllerType::Sb2kKeyboard;
-		} else if(SuborCarts::IsSuborCart(mapper->GetRomInfo().Hash.CartPrgCrc32)) {
+		} else if(SuborCarts::IsSuborMachine(mapper->GetRomInfo())) {
 			//The mouse takes the first port so it answers $4016 and leaves $4017 to the keyboard,
 			//which is the split the Subor cartridges' BIOS scans - one 24-bit packet per latch on $4016,
 			//and the $05/$04/$06 key counter read back on $4017.
@@ -1372,7 +1372,7 @@ void NesConsole::InitializeInputDevices(GameInputType inputType, GameSystem syst
 				log("[Input] Subor mouse (24-bit) connected");
 				port1 = ControllerType::NesController;
 				port2 = ControllerType::SuborMouse24;
-			} else if(!SuborCarts::HasSerialMouse(mapper->GetRomInfo().Hash.CartPrgCrc32)) {
+			} else if(!SuborCarts::HasSerialMouse(mapper->GetRomInfo())) {
 				//No mouse driver in this one: a joypad in each port
 				port1 = ControllerType::NesController;
 				port2 = ControllerType::NesController;

@@ -1,12 +1,17 @@
 #pragma once
 #include "pch.h"
 #include "Utilities/CRC32.h"
+#include "NES/RomData.h"
 
 //The Subor (小霸王) learning cartridges. They sit on several boards - mappers 177, 178, 241 and 518,
 //Subor168 and Subor560 - and their headers say nothing about the machine around them, so each is
 //known by its PRG CRC32. All of them want Dendy timing and the cut-down Subor keyboard on
 //$4016/$4017; the ones with a mouse driver also want the 24-bit serial mouse answering on $4016 (see
 //HasSerialMouse). The reference emulator gives every one of these the same keyboard and mouse.
+//
+//An image whose NES 2.0 header or game database entry gives the input type 0x28 (the Subor keyboard
+//with the 24-bit mouse on $4016) says all that itself, so it needs no CRC here (see IsSuborMachine).
+//The V8.0, V11, V13.0 and V14.0 are known that way.
 //
 //The V5 and the V7.1 take a 1MB add-on card in banks $40-$7F, and an image of one with its card in
 //is the cartridge's own 1MB followed by the card's. Nothing here depends on the card, so such an
@@ -58,6 +63,8 @@ public:
 			case 0x0BEB8BCD: //the previous one as a mapper 241 image
 			case 0xBACB4CDE: //(mapper 241)
 			case 0x6922D4CE: //(mapper 133, with the bank register at $6001)
+			case 0x845FDC7C: //(mapper 176) - polled before the joypad, which moves the pointer without one
+			case 0x346709B4: //(mapper 176)
 				return true;
 
 			default:
@@ -80,11 +87,7 @@ public:
 			case 0x1A13AB55: //another maker's learning cartridge (mapper 178)
 			case 0x34D9C9F2: //another maker's learning cartridge (mapper 241, 1MB)
 			case 0x935CE367: //another maker's learning cartridge (mapper 241, 1MB)
-			case 0xF58761D0: //V8.0
-			case 0x12D61CE8: //V11
 			case 0x9EA48F04: //V12.0
-			case 0x5F693117: //V13.0
-			case 0xF18BC238: //V14.0
 			case 0x6058DB1C: //V15.0
 			case 0x9B004BF8: //V15.0 V2
 				return true;
@@ -92,6 +95,11 @@ public:
 			default:
 				return false;
 		}
+	}
+
+	static bool HasSerialMouse(const NesRomInfo& info)
+	{
+		return HasSerialMouse(info.Hash.CartPrgCrc32) || info.InputType == GameInputType::SuborKeyboardMouse2;
 	}
 
 	//The cartridges with the LPC speech chip at $5000-$5FFF (see Mapper241): their speech routine
@@ -244,13 +252,9 @@ public:
 			case 0x6F84076D: //V6+ (mapper 178)
 			case 0x04260DBC: //V7.0 (Subor168)
 			case V71Crc: //V7.1, with or without an add-on (Subor168)
-			case 0xF58761D0: //V8.0 (mapper 177)
 			case 0xE475D89A: //V9.0 (mapper 241)
 			case 0x900D9E00: //V9.1 (mapper 241)
-			case 0x12D61CE8: //V11 (mapper 518)
 			case 0x9EA48F04: //V12.0, Windows 2000 (mapper 241)
-			case 0x5F693117: //V13.0 (mapper 518)
-			case 0xF18BC238: //V14.0, 视窗系统2000 (mapper 178)
 			case 0x6058DB1C: //V15.0, Windows 2002 (mapper 177)
 			case 0x9B004BF8: //V15.0 V2, Windows 2005 (mapper 178)
 			case 0x204D11ED: //expansion cards on their own (mapper 178)
@@ -293,6 +297,8 @@ public:
 			case 0x85FD927E:
 			case 0x0BEB8BCD:
 			case 0xBACB4CDE:
+			case 0x845FDC7C: //(mapper 176)
+			case 0x346709B4: //(mapper 176)
 			case 0x1A13AB55: //24-bit mouse
 			case 0x34D9C9F2:
 			case 0x328A2876: //24-bit mouse in the second port
@@ -303,5 +309,13 @@ public:
 			default:
 				return false;
 		}
+	}
+
+	//A Subor learning machine: one of the cartridges above, or an image whose header or game database
+	//entry asks for the Subor keyboard and 24-bit mouse (input type 0x28) - the V8.0, V11, V13.0,
+	//V14.0 and other makers' cartridges such as a mapper 178 one
+	static bool IsSuborMachine(const NesRomInfo& info)
+	{
+		return IsSuborCart(info.Hash.CartPrgCrc32) || info.InputType == GameInputType::SuborKeyboardMouse2;
 	}
 };
