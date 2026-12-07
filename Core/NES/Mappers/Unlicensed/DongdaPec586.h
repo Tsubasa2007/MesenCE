@@ -10,6 +10,7 @@
 #include "NES/Input/ZechengKeyMatrix.h"
 #include "NES/Mappers/CardSlots.h"
 #include "NES/Mappers/Unlicensed/AppleDiskII.h"
+#include "NES/Mappers/Unlicensed/TapeDeck.h"
 #include "Shared/NotificationManager.h"
 #include "Shared/MessageManager.h"
 #include "Utilities/ArchiveReader.h"
@@ -38,8 +39,11 @@
 //   round: bit 3 set is vertical, clear horizontal (the same game on the 256KB learning card starts with $35).
 // - bit 7: the bitmap mode below.
 //$5300 (PEC-586/686F) and $5500 (PEC-9588) bit 2 is the cassette input, $5100 bit 0 its
-//output and the printer strobe, $5200 the printer data; none of them are connected here.
-//Reads of the block return the protection chip's bits (see below).
+//output and the printer strobe, $5200 the printer data. The input takes a TapeDeck: a playing
+//tape's bit is joined to the protection chip's in reads of that register; the output and the
+//printer are not connected. Otherwise reads of the block return the chip's bits (see below).
+//The PEC-9388 reads its cassette in $4016 bit 7 instead (the tape programs on its plug-in
+//cards), and the ZeCheng-keyboard cartridges in $5500 bit 7.
 //A PEC-9588 system card (the same 512KB on a plug-in card, dumped from one) has the cassette on
 //$4016 instead: bit 2 of a read is the input, and the output toggles a bit of $4016 writes, with the
 //tape routines' delays shortened to match; it banks and reads its keyboard as the cartridge does.
@@ -120,7 +124,7 @@
 //
 //A third learning cartridge with the same keyboard (BIT Corp. 1989 inside as well) comes as mapper
 //170, but banks as the PEC-586/686F do: its reset code is in the upper 256KB's swapped window.
-class DongdaPec586 : public BaseMapper, public ICardSlotMachine
+class DongdaPec586 : public BaseMapper, public ICardSlotMachine, public ITapePort
 {
 public:
 	static bool IsZechengCart(uint32_t prgCrc)
@@ -187,6 +191,11 @@ private:
 	bool _is9588 = false;
 	uint8_t _regs[8] = {};
 
+	//The cassette input: the register a tape's bit is read in, and the bit (see the header)
+	TapeDeck _tape;
+	uint16_t _tapeAddr = 0;
+	uint8_t _tapeMask = 0;
+
 	//The PEC-9588's floppy drive (see the header)
 	static AppleDiskII::Geometry DiskGeometry()
 	{
@@ -218,12 +227,15 @@ private:
 
 		void ProcessNotification(ConsoleNotificationType type, void* parameter) override
 		{
-			if(type == ConsoleNotificationType::ExecuteShortcut && _mapper->_is9588) {
+			if(type == ConsoleNotificationType::ExecuteShortcut) {
 				ExecuteShortcutParams* params = (ExecuteShortcutParams*)parameter;
 				switch(params->Shortcut) {
-					case EmulatorShortcut::FdsEjectDisk: _mapper->EjectDisk(); break;
-					case EmulatorShortcut::FdsInsertNextDisk: _mapper->InsertNextDisk(); break;
-					case EmulatorShortcut::FdsInsertDiskNumber: _mapper->InsertDisk(params->Param); break;
+					case EmulatorShortcut::FdsEjectDisk: if(_mapper->_is9588) { _mapper->EjectDisk(); } break;
+					case EmulatorShortcut::FdsInsertNextDisk: if(_mapper->_is9588) { _mapper->InsertNextDisk(); } break;
+					case EmulatorShortcut::FdsInsertDiskNumber: if(_mapper->_is9588) { _mapper->InsertDisk(params->Param); } break;
+					case EmulatorShortcut::TapePlayPause: _mapper->_tape.PlayPause(); break;
+					case EmulatorShortcut::TapeSeekBack: _mapper->_tape.Seek(-10); break;
+					case EmulatorShortcut::TapeSeekForward: _mapper->_tape.Seek(10); break;
 					default: break;
 				}
 			}
@@ -375,6 +387,9 @@ protected:
 		BaseMapper::GetMemoryRanges(ranges);
 		ranges.AddHandler(MemoryOperation::Write, 0x4016);
 		ranges.AddHandler(MemoryOperation::Read, 0x4017);
+		if(_tapeAddr == 0x4016) {
+			ranges.AddHandler(MemoryOperation::Read, 0x4016);
+		}
 		ranges.SetAllowOverride();
 	}
 
@@ -399,14 +414,36 @@ protected:
 		AddRegisterRange(0x4016, 0x4016, MemoryOperation::Write);
 		AddRegisterRange(0x4017, 0x4017, MemoryOperation::Read);
 
+		//The cassette input (see the header; the system card's is the 9588's moved to $4016)
+		if(_zechengKeyboard) {
+			_tapeAddr = 0x5500;
+			_tapeMask = 0x80;
+		} else if(crc == 0x8E6B53DA) {
+			_tapeAddr = 0x4016;
+			_tapeMask = 0x04;
+		} else if(_is9588) {
+			_tapeAddr = 0x5500;
+			_tapeMask = 0x04;
+		} else if(Is9388(crc)) {
+			_tapeAddr = 0x4016;
+			_tapeMask = 0x80;
+		} else {
+			_tapeAddr = 0x5300;
+			_tapeMask = 0x04;
+		}
+		if(_tapeAddr == 0x4016) {
+			AddRegisterRange(0x4016, 0x4016, MemoryOperation::Read);
+		}
+		_tape.Init(_emu, _console);
+		if(!_swapListener) {
+			_swapListener.reset(new DiskSwapListener(this));
+			_emu->GetNotificationManager()->RegisterNotificationListener(_swapListener);
+		}
+
 		if(_is9588) {
 			//Floppy writes follow the machine's write-protect setting (NesConfig::FloppyWriteProtected)
 			_disk.SetWriteProtectSource(&_console->GetNesConfig().FloppyWriteProtected);
 			_diskChecked = false;
-			if(!_swapListener) {
-				_swapListener.reset(new DiskSwapListener(this));
-				_emu->GetNotificationManager()->RegisterNotificationListener(_swapListener);
-			}
 		}
 
 		SetCpuMemoryMapping(0x6000, 0x7FFF, 0, PrgMemoryType::WorkRam);
@@ -456,8 +493,28 @@ protected:
 		return InternalReadVram(addr);
 	}
 
+	//A playing tape's bit joined to the register's own (a stopped tape leaves the line quiet)
+	uint8_t WithTape(uint16_t addr, uint8_t value)
+	{
+		if((addr == _tapeAddr || (_tapeAddr >= 0x5000 && (addr & 0xFF00) == _tapeAddr)) && _tape.GetBit()) {
+			value |= _tapeMask;
+		}
+		return value;
+	}
+
+	bool EnableCpuClockHook() override { return true; }
+
+	void ProcessCpuClock() override
+	{
+		BaseProcessCpuClock();
+		_tape.Clock();
+	}
+
 	uint8_t ReadRegister(uint16_t addr) override
 	{
+		if(addr == 0x4016) {
+			return WithTape(addr, NesControls()->ReadRam(addr));
+		}
 		if(_is9588 && (addr & 0xFF00) == 0x5600) {
 			CheckForDiskImage();
 			return _disk.Read(addr);
@@ -472,9 +529,9 @@ protected:
 			return (NesControls()->ReadRam(addr) & ~0x52) | key;
 		}
 		if(_zechengKeyboard && addr == 0x5500) {
-			return ZechengDip << 4;
+			return WithTape(addr, ZechengDip << 4);
 		}
-		return (_console->GetMemoryManager()->GetOpenBus() & 0xD0) | (_chipBit5 ? 0x20 : 0) | (_chipBit3 ? 0x08 : 0) | _chipAnswer;
+		return WithTape(addr, (_console->GetMemoryManager()->GetOpenBus() & 0xD0) | (_chipBit5 ? 0x20 : 0) | (_chipBit3 ? 0x08 : 0) | _chipAnswer);
 	}
 
 	void WriteRegister(uint16_t addr, uint8_t value) override
@@ -510,6 +567,7 @@ protected:
 		SVArray(_regs, 8);
 		SV(_ntAddr);
 		SV(_disk);
+		SV(_tape);
 		SV(_kbdRow);
 		SV(_kbdColumn);
 		SV(_kbdLast);
@@ -735,6 +793,9 @@ public:
 
 	//The PEC-9588's floppy drive, through the same disk menu as the other learning machines
 	bool HasFloppyDrive() { return _is9588; }
+
+	TapeDeck* GetTapeDeck() override { return _tapeAddr ? &_tape : nullptr; }
+	void InsertTape(const string& path) { _tape.Insert(path); }
 
 	void SaveBattery() override
 	{

@@ -35,6 +35,7 @@
 #include "NES/Mappers/Unlicensed/Dance2000.h"
 #include "NES/Mappers/Unlicensed/HuatongBt686.h"
 #include "NES/Mappers/Unlicensed/PlqAvCard.h"
+#include "NES/Mappers/Unlicensed/TapeDeck.h"
 #include "NES/Mappers/Unlicensed/DongdaPec586.h"
 #include "NES/Mappers/Unlicensed/BitCorpGd24.h"
 #include "NES/Mappers/Bung/DrPcJrMapper.h"
@@ -1006,7 +1007,17 @@ int NesConsole::GetTapeCardKind()
 	}
 	//The YuXing game card - it takes any tape, so the UI never swaps it for another card
 	YuxingMapper* yuxing = dynamic_cast<YuxingMapper*>(_mapper.get());
-	return yuxing && yuxing->HasTapePlayer() ? 3 : 0;
+	if(yuxing && yuxing->HasTapePlayer()) {
+		return 3;
+	}
+	//A machine with a cassette input of its own takes any tape as well
+	return GetTapeDeck() ? 4 : 0;
+}
+
+TapeDeck* NesConsole::GetTapeDeck()
+{
+	ITapePort* port = dynamic_cast<ITapePort*>(_mapper.get());
+	return port ? port->GetTapeDeck() : nullptr;
 }
 
 int NesConsole::ChooseTapeCardKind(const string& path)
@@ -1020,6 +1031,8 @@ void NesConsole::InsertTape(const string& path)
 		card->InsertTape(path);
 	} else if(YuxingMapper* yuxing = dynamic_cast<YuxingMapper*>(_mapper.get())) {
 		yuxing->InsertTape(path);
+	} else if(TapeDeck* deck = GetTapeDeck()) {
+		deck->Insert(path);
 	}
 }
 
@@ -1081,7 +1094,7 @@ ShortcutState NesConsole::IsShortcutAllowed(EmulatorShortcut shortcut, uint32_t 
 		case EmulatorShortcut::TapePlayPause:
 		case EmulatorShortcut::TapeSeekBack:
 		case EmulatorShortcut::TapeSeekForward:
-			return (ShortcutState)(isRunning && !isNetplayClient && !isMoviePlaying && IsTapeCard());
+			return (ShortcutState)(isRunning && !isNetplayClient && !isMoviePlaying && (IsTapeCard() || GetTapeDeck()));
 
 		case EmulatorShortcut::VsInsertCoin1:
 		case EmulatorShortcut::VsInsertCoin2:

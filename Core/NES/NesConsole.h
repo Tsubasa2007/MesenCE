@@ -31,6 +31,7 @@ enum class ConsoleRegion;
 enum class GameInputType;
 enum class GameSystem;
 
+class TapeDeck;
 class NesConsole final : public IConsole
 {
 private:
@@ -105,6 +106,8 @@ public:
 	//bit 1 = the opened file (a built-in ROM) decides it rather than the setting
 	int GetBt686Board();
 	int GetTapeCardKind();
+	//The tape player on a machine's own cassette input, if it has one (see TapeDeck)
+	TapeDeck* GetTapeDeck();
 	static int ChooseTapeCardKind(const string& path);
 	void InsertTape(const string& path);
 	string GetVideoDiscPath();

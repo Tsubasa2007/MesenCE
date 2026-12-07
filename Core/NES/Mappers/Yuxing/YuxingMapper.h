@@ -14,6 +14,7 @@
 #include "NES/Mappers/Yuxing/YuxingModem.h"
 #include "NES/Mappers/Yuxing/YuxingVcdDrive.h"
 #include "NES/Mappers/Unlicensed/AudioTape.h"
+#include "NES/Mappers/Unlicensed/TapeDeck.h"
 #include "NES/NesControlManager.h"
 #include "Shared/BaseControlManager.h"
 #include "Shared/MessageManager.h"
@@ -45,7 +46,7 @@
 // - $4018-$5FFF: mapper registers (see ReadRegister/WriteRegister)
 // - $6000-$7FFF: PRAM 8K page ($5500 bits 0-1) when non-zero, else PRAM 8K page $3C
 // - $8000-$FFFF: ROM 32K bank ($4800 bits 0-4), or a PRAM window when $5500 bit 2 is set
-class YuxingMapper : public BaseMapper
+class YuxingMapper : public BaseMapper, public ITapePort
 {
 public:
 	//The V10 and V11 are 裕兴 machines too, but they sit on a plain mapper 178 board rather
@@ -869,6 +870,18 @@ protected:
 
 	bool IsGameCard() { return _romInfo.Hash.PrgCrc32 == GameCardPrgCrc; }
 
+	//The BIOSes with an audio-visual tape player in them (the PLQ card's program, reading $4016
+	//bit 1 like the game card): V5.0 (both), V7.0 and V8.0-C (the V4.0's is YuxingV40's). Their tape is a TapeDeck,
+	//with the lesson's speech, rather than the game card's player above.
+	TapeDeck _biosTape;
+	bool HasBiosTape()
+	{
+		switch(_romInfo.Hash.PrgCrc32) {
+			case V50PrgCrc: case V50WuBiPrgCrc: case 0x3DF65263: case 0x6BA6BD80: return true;
+			default: return false;
+		}
+	}
+
 	//A reset vector into $8000-$FFFE in DRAM page 0 - necessary, not sufficient (see above)
 	bool HasLoadedGame()
 	{
@@ -943,6 +956,8 @@ protected:
 		BaseProcessCpuClock();
 		if(IsGameCard()) {
 			ClockTape();
+		} else if(HasBiosTape()) {
+			_biosTape.Clock();
 		}
 		_fdc.Clock();
 		_lpcAudio->Clock();
@@ -1020,6 +1035,7 @@ protected:
 		_romInfo.System = GameSystem::Dendy;
 
 		DetectMachineType();
+		_biosTape.Init(_emu, _console);
 
 		//The bank latch lives in the $8000-$FFFF window, so those writes have to reach
 		//the mapper even when the window is mapped to readable DRAM
@@ -1137,6 +1153,9 @@ protected:
 					value |= 0x02;
 				}
 				if(addr == 0x4016 && _tapePlaying && _tape && _tape->GetBit(_tapeTick)) {
+					value |= 0x02;
+				}
+				if(addr == 0x4016 && _biosTape.GetBit()) {
 					value |= 0x02;
 				}
 				if(UsesXtKeyboard()) {
@@ -1910,9 +1929,15 @@ public:
 
 	bool HasTapePlayer() { return IsGameCard(); }
 
+	TapeDeck* GetTapeDeck() override { return HasBiosTape() ? &_biosTape : nullptr; }
+
 	//Putting a tape in starts it from the beginning, as pressing play on a rewound cassette does
 	void InsertTape(const string& path)
 	{
+		if(HasBiosTape()) {
+			_biosTape.Insert(path);
+			return;
+		}
 		if(!IsGameCard()) {
 			return;
 		}
@@ -1928,6 +1953,10 @@ public:
 
 	void TapePlayPause()
 	{
+		if(HasBiosTape()) {
+			_biosTape.PlayPause();
+			return;
+		}
 		if(!IsGameCard()) {
 			return;
 		}
@@ -1944,6 +1973,10 @@ public:
 
 	void TapeSeek(int seconds)
 	{
+		if(HasBiosTape()) {
+			_biosTape.Seek(seconds);
+			return;
+		}
 		if(!IsGameCard()) {
 			return;
 		}
@@ -2278,7 +2311,7 @@ public:
 		SV(_lpcAudio);
 		SV(_printer); SV(_lptLast); SV(_lptShift); SV(_modem); SV(_modemIrq);
 		SV(_fdc);
-		SV(_tapePlaying); SV(_tapeTick); SV(_tapeAcc); SV(_gameCardRunning); SV(_gameCardLoading); SV(_gameCardLoaded); SV(_tapeEnded);
+		SV(_tapePlaying); SV(_tapeTick); SV(_tapeAcc); SV(_gameCardRunning); SV(_gameCardLoading); SV(_gameCardLoaded); SV(_tapeEnded); SV(_biosTape);
 		_vcd.Serialize(s);
 
 		if(!s.IsSaving()) {

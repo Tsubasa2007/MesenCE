@@ -185,13 +185,15 @@ namespace Mesen.Utilities
 		//is already running the tape goes in its player, otherwise the card is looked for beside
 		//Mesen.exe and started with it. A tape that doesn't say goes in a running card, or else
 		//starts the 普里奇 card, which shows at least the still pictures of either brand's tapes.
-		//The YuXing game card (kind 3) loads games off any tape, so a running one always takes it.
+		//The YuXing game card (kind 3) loads games off any tape, so a running one always takes it, and
+		//so does a machine with a cassette input of its own (kind 4: the YuXing, BT-686 and PEC machines'
+		//tape players).
 		private static async void OpenCassetteTape(string tapePath)
 		{
 			int wanted = await Task.Run(() => EmuApi.ChooseNesTapeCardKind(tapePath));
 			string? wantedCard = wanted == 0 ? null : FindCassetteCard(wanted == 2);
 			int running = EmuApi.IsRunning() ? EmuApi.GetNesTapeCardKind() : 0;
-			if(running == 3 || (running != 0 && (wantedCard == null || wanted == running))) {
+			if(running >= 3 || (running != 0 && (wantedCard == null || wanted == running))) {
 				EmuApi.InsertNesTape(tapePath);
 				return;
 			}

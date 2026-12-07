@@ -437,7 +437,7 @@ extern "C"
 	}
 
 	//The running cassette card: 0 for none, 1 for the PLQ card, 2 for the QLS one, 3 for the
-	//YuXing game card
+	//YuXing game card, 4 for a machine with a cassette input of its own (see TapeDeck)
 	DllExport int32_t __stdcall GetNesTapeCardKind()
 	{
 		if(NesConsole* nes = dynamic_cast<NesConsole*>(_emu->GetConsole().get())) {

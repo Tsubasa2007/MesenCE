@@ -7,6 +7,8 @@
 #include "NES/Mappers/Bbk/PcFdc.h"
 #include "NES/Mappers/Bbk/BbkLpcAudio.h"
 #include "NES/Mappers/Bbk/BbkPrinter.h"
+#include "NES/Mappers/Unlicensed/TapeDeck.h"
+#include "NES/NesControlManager.h"
 #include "Shared/NotificationManager.h"
 #include "Shared/MessageManager.h"
 #include "NES/Mappers/CardSlots.h"
@@ -133,7 +135,7 @@
 //in slot 3 is started from there by the reset code and then loses itself, paging "its own" slot
 //with latch 1 (a real one does not start that way either), and the RAM card works in slot 2 only
 //for software that looks for it there, which none does.
-class HuatongBt686 : public BaseMapper, public ICardSlotMachine
+class HuatongBt686 : public BaseMapper, public ICardSlotMachine, public ITapePort
 {
 private:
 	class DiskSwapListener final : public INotificationListener
@@ -152,6 +154,9 @@ private:
 					case EmulatorShortcut::FdsEjectDisk: _mapper->EjectDisk(); break;
 					case EmulatorShortcut::FdsInsertNextDisk: _mapper->InsertNextDisk(); break;
 					case EmulatorShortcut::FdsInsertDiskNumber: _mapper->InsertDisk(params->Param); break;
+					case EmulatorShortcut::TapePlayPause: _mapper->_tape.PlayPause(); break;
+					case EmulatorShortcut::TapeSeekBack: _mapper->_tape.Seek(-10); break;
+					case EmulatorShortcut::TapeSeekForward: _mapper->_tape.Seek(10); break;
 					default: break;
 				}
 			}
@@ -192,6 +197,9 @@ private:
 	BbkPrinter _printer;
 	bool _printerNamed = false;
 	shared_ptr<DiskSwapListener> _swapListener;
+	//The cassette input, $4016 bit 1: the audio-visual lessons of the system card and the
+	//sound cards play their tapes through it (see TapeDeck)
+	TapeDeck _tape;
 	//A power cycle recreates the mapper, so the disk in the drive is remembered here and put back
 	//rather than the paired one - scoped to the BIOS it was put in under
 	inline static string _persistedDiskRom;
@@ -350,6 +358,8 @@ protected:
 		AddRegisterRange(0x4500, 0x4500, MemoryOperation::Write);
 		AddRegisterRange(0x4600, 0x4600, MemoryOperation::Any);
 		AddRegisterRange(0x4700, 0x4700, MemoryOperation::Write);
+		AddRegisterRange(0x4016, 0x4016, MemoryOperation::Read);
+		_tape.Init(_emu, _console);
 
 		//What static RAM holds at power-on, the same every time here. Not zero: the word processor
 		//counts a RAM page as a saved file when the page's checksum bytes match the sum and XOR of
@@ -423,10 +433,26 @@ protected:
 		_fdc.Clock();
 		_lpcAudio->Clock();
 		_printer.Clock();
+		_tape.Clock();
+	}
+
+	void GetMemoryRanges(MemoryRanges& ranges) override
+	{
+		BaseMapper::GetMemoryRanges(ranges);
+		ranges.AddHandler(MemoryOperation::Read, 0x4016);
+		ranges.SetAllowOverride();
 	}
 
 	uint8_t ReadRegister(uint16_t addr) override
 	{
+		if(addr == 0x4016) {
+			uint8_t value = ((NesControlManager*)_console->GetControlManager())->ReadRam(addr);
+			//Joined to whatever else drives the line, as the YuXing game card's is: quiet unless a tape plays
+			if(_tape.GetBit()) {
+				value |= 0x02;
+			}
+			return value;
+		}
 		if(IsLatch(addr)) {
 			SetLatch(addr);
 			return _console->GetMemoryManager()->GetOpenBus();
@@ -591,6 +617,7 @@ protected:
 		SV(_speechStops);
 		SV(_printShift);
 		SV(_printer);
+		SV(_tape);
 		//The state's cards and board, against this session's: the state still loads - only the
 		//cards' ROM is not in it - but the machine it was saved on was not this one
 		CardSlots::Slot* slots = _cardSet.Slots;
@@ -834,6 +861,8 @@ public:
 	uint32_t GetDiskCount() { return (uint32_t)GetDiskFileList().size(); }
 
 	string GetCurrentDiskFilename() { return _fdc.IsDiskInserted() ? _fdc.GetDiskFilename() : ""; }
+
+	TapeDeck* GetTapeDeck() override { return &_tape; }
 
 	void EjectDisk()
 	{

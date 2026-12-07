@@ -4,6 +4,9 @@
 #include "NES/BaseNesPpu.h"
 #include "NES/NesConsole.h"
 #include "NES/NesMemoryManager.h"
+#include "NES/NesControlManager.h"
+#include "NES/Mappers/Unlicensed/TapeDeck.h"
+#include "Shared/NotificationManager.h"
 #include "Utilities/Serializer.h"
 
 //The YuXing V4.0 learning machine. It predates the mapper 169 board the later YuXing machines
@@ -31,9 +34,34 @@
 //  whole number of CPU cycles, the two lock into a phase where the poll never wins and the BIOS
 //  hangs on a black screen. NTSC boots too, but PAL keeps the other YuXing machines' 50Hz and
 //  312 lines, and nearly their CPU cycles per frame.
-class YuxingV40 : public BaseMapper
+class YuxingV40 : public BaseMapper, public ITapePort
 {
 private:
+	class TapeListener final : public INotificationListener
+	{
+	private:
+		YuxingV40* _mapper;
+
+	public:
+		TapeListener(YuxingV40* mapper) : _mapper(mapper) {}
+
+		void ProcessNotification(ConsoleNotificationType type, void* parameter) override
+		{
+			if(type == ConsoleNotificationType::ExecuteShortcut) {
+				switch(((ExecuteShortcutParams*)parameter)->Shortcut) {
+					case EmulatorShortcut::TapePlayPause: _mapper->_tape.PlayPause(); break;
+					case EmulatorShortcut::TapeSeekBack: _mapper->_tape.Seek(-10); break;
+					case EmulatorShortcut::TapeSeekForward: _mapper->_tape.Seek(10); break;
+					default: break;
+				}
+			}
+		}
+	};
+
+	//The cassette input, $4016 bit 1 as on the Famicom's data recorder: the BIOS's lesson program
+	//(F7; the PLQ card's program) plays the audio-visual tapes through it (see TapeDeck)
+	TapeDeck _tape;
+	shared_ptr<TapeListener> _tapeListener;
 	uint8_t _reg4800 = 0;
 	uint8_t _reg5500 = 0;
 	uint8_t _extBank = 0;
@@ -65,6 +93,20 @@ protected:
 	bool ForceSaveRamSize() override { return true; }
 	bool ForceWorkRamSize() override { return true; }
 	bool AllowRegisterRead() override { return true; }
+	bool EnableCpuClockHook() override { return true; }
+
+	void ProcessCpuClock() override
+	{
+		BaseProcessCpuClock();
+		_tape.Clock();
+	}
+
+	void GetMemoryRanges(MemoryRanges& ranges) override
+	{
+		BaseMapper::GetMemoryRanges(ranges);
+		ranges.AddHandler(MemoryOperation::Read, 0x4016);
+		ranges.SetAllowOverride();
+	}
 
 	void InitMapper() override
 	{
@@ -72,6 +114,12 @@ protected:
 		AddRegisterRange(0x4800, 0x4800, MemoryOperation::Write);
 		AddRegisterRange(0x5500, 0x5500, MemoryOperation::Write);
 		RemoveRegisterRange(0x8000, 0xFFFF, MemoryOperation::Read);
+		AddRegisterRange(0x4016, 0x4016, MemoryOperation::Read);
+		_tape.Init(_emu, _console);
+		if(!_tapeListener) {
+			_tapeListener.reset(new TapeListener(this));
+			_emu->GetNotificationManager()->RegisterNotificationListener(_tapeListener);
+		}
 		SelectChrPage(0, 0, ChrMemoryType::ChrRam);
 		UpdateState();
 	}
@@ -86,6 +134,10 @@ protected:
 
 	uint8_t ReadRegister(uint16_t addr) override
 	{
+		if(addr == 0x4016) {
+			uint8_t value = ((NesControlManager*)_console->GetControlManager())->ReadRam(addr);
+			return _tape.GetBit() ? (uint8_t)(value | 0x02) : value;
+		}
 		if(_chrRomSize == 0) {
 			return _console->GetMemoryManager()->GetOpenBus();
 		}
@@ -120,6 +172,7 @@ protected:
 		SV(_reg4800);
 		SV(_reg5500);
 		SV(_extBank);
+		SV(_tape);
 		if(!s.IsSaving()) {
 			UpdateState();
 		}
@@ -127,4 +180,6 @@ protected:
 
 public:
 	static constexpr uint32_t PrgCrc = 0xCEAC04C7;
+
+	TapeDeck* GetTapeDeck() override { return &_tape; }
 };
