@@ -902,7 +902,7 @@ protected:
 		for(const string& ext : AudioFileReader::GetExtensions()) {
 			string path = FolderUtilities::CombinePath(FolderUtilities::GetFolderName(romPath), baseName + ext);
 			if(ifstream(path)) {
-				_tape = AudioTape::Open(path);
+				_tape = AudioTape::Open(path, _emu);
 				_tapeTick = 0;
 				_tapePlaying = false;
 				MessageManager::Log("[Tape] Loaded " + path);
@@ -1943,7 +1943,7 @@ public:
 		}
 		auto lock = _emu->AcquireLock();
 		_tapeChecked = true;
-		_tape = AudioTape::Open(path);
+		_tape = AudioTape::Open(path, _emu);
 		_tapeTick = 0;
 		_tapeAcc = 0;
 		_tapePlaying = true;

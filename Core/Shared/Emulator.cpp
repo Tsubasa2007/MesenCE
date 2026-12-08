@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Shared/Emulator.h"
+#include "Shared/Audio/AudioInput.h"
 #include "Shared/NotificationManager.h"
 #include "Shared/Audio/SoundMixer.h"
 #include "Shared/Audio/AudioPlayerHud.h"
@@ -49,7 +50,8 @@
 #include "Shared/EventType.h"
 
 Emulator::Emulator()
-	: _settings(new EmuSettings(this)),
+	: _audioInput(new AudioInput()),
+	  _settings(new EmuSettings(this)),
 	  _debugHud(new DebugHud()),
 	  _scriptHud(new DebugHud()),
 	  _notificationManager(new NotificationManager()),

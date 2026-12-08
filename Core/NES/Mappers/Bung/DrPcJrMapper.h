@@ -21,6 +21,7 @@
 #include "Shared/SystemActionManager.h"
 #include <algorithm>
 #include "Utilities/Serializer.h"
+#include "Shared/Audio/AudioInputReader.h"
 
 //Bung Doctor PC Jr. family - reached as mapper 173 here, the way the VirtuaNES-BBK fork
 //numbers it. Standard mapper 173 is Idea-Tek, so the two are told apart by size: a real
@@ -514,15 +515,21 @@ private:
 	//1 and down for a 0, and the bytes go out least significant bit first. The recorder writes
 	//each bit just after it sees the clock fall and then waits a whole period, so the bit is
 	//taken on the rising edge, half a period after it was written. Decoded that way, the clip
-	//the recorder floppies carry in their free space is a voice. With no microphone behind it
-	//there is nothing to record - recording reads alternating bits, which is what the codec
-	//gives for silence.
+	//the recorder floppies carry in their free space is a voice.
+	//Recording encodes the PC's microphone (see AudioInput) the same way: each bit says whether
+	//the input is above the level the decoder's integrator has reached, which then steps toward
+	//it - the decoder's own integrator, so a clip plays back as it was heard. The microphone is
+	//open only while the recorder records. With no input - none on the PC, or a movie replaying,
+	//which carries no sound - recording reads alternating bits, which is what the codec gives
+	//for silence.
 	static constexpr uint32_t VoiceBitRate = 24576;
 	uint8_t _voiceMode = 0; //0 idle, 1 playback, 2 recording
 	uint32_t _voiceClockAcc = 0;
 	bool _voiceClock = false;
 	uint8_t _voiceInBit = 0;
 	uint8_t _voiceOutBit = 0;
+	AudioInputReader _voiceInput;
+	int32_t _voiceEncodeLevel = 0;
 
 	//The decoder: a leaky integrator for the steps, two one-pole low-passes at about 3.8KHz
 	//standing in for the codec's output filter, and a high-pass at about 60Hz taking out the
@@ -540,6 +547,10 @@ private:
 	{
 		_voiceOutBit = value & 0x01;
 		_voiceMode = (value & 0x04) ? 2 : ((value & 0x02) ? 1 : 0);
+		if(_voiceMode != 2 && _voiceInput.IsOpen()) {
+			_voiceInput.Close();
+			_voiceEncodeLevel = 0;
+		}
 		if(_voiceMode == 0) {
 			_voiceClock = false;
 			_voiceClockAcc = 0;
@@ -566,6 +577,17 @@ private:
 		}
 	}
 
+	//One recorded bit from the microphone. The input is scaled to the decoder's range: a quarter,
+	//which puts ordinary speech where the clip on the floppies sits
+	void VoiceEncode()
+	{
+		int16_t left, right;
+		_voiceInput.Next(VoiceBitRate, left, right);
+		int32_t target = std::clamp(((int32_t)left + right) / 8, -VoiceLimit, VoiceLimit);
+		_voiceInBit = target > _voiceEncodeLevel ? 1 : 0;
+		_voiceEncodeLevel += (_voiceInBit ? VoiceStep : -VoiceStep) - (_voiceEncodeLevel >> 9);
+	}
+
 	void VoiceClock()
 	{
 		if(_voiceMode == 0 && _voiceLevel == 0 && _voiceLastOutput == 0) {
@@ -589,7 +611,15 @@ private:
 			_voiceClockAcc -= clockRate;
 			_voiceClock = !_voiceClock;
 			if(!_voiceClock) {
-				_voiceInBit ^= 1;
+				if(_voiceMode == 2 && !_voiceInput.IsOpen()) {
+					//Opened here rather than at the write, so a state loaded mid-recording hears it too
+					_voiceInput.Open(_emu);
+				}
+				if(_voiceMode == 2 && _voiceInput.IsLive()) {
+					VoiceEncode();
+				} else {
+					_voiceInBit ^= 1;
+				}
 			} else {
 				VoiceOutputStep(_voiceMode == 1 ? (_voiceOutBit ? 1 : -1) : 0);
 			}
@@ -3131,6 +3161,7 @@ protected:
 		SV(_speechByte); SV(_speechNibbleCount); SV(_speech);
 		SV(_voiceMode); SV(_voiceClockAcc); SV(_voiceClock); SV(_voiceInBit); SV(_voiceOutBit);
 		SV(_voiceLevel); SV(_voiceLowPass1); SV(_voiceLowPass2); SV(_voiceDcLevel); SV(_voiceLastOutput);
+		SV(_voiceEncodeLevel);
 		SV(_mouseEnabled); SV(_mouseFrame); SV(_cdvApuReady); SV(_mouseLineIrq);
 		SVArray(_mouseReport, 3); SV(_lastMouseButtons);
 

@@ -19,6 +19,7 @@
 #include "Core/NES/NesConsole.h"
 #include "Core/NES/BaseMapper.h"
 #include "Core/NES/Mappers/CardSlots.h"
+#include "Core/NES/Mappers/Unlicensed/AudioTape.h"
 #include "Core/NES/Mappers/Bbk/BbkFdc.h"
 #include "Core/NES/Mappers/Yuxing/YuxingWebBridge.h"
 #include "Core/NES/Mappers/Yuxing/YuxingServerData.h"
@@ -28,6 +29,7 @@
 #ifdef _WIN32
 	#include "Windows/Renderer.h"
 	#include "Windows/SoundManager.h"
+	#include "Windows/WasapiCapture.h"
 	#include "Windows/WindowsKeyManager.h"
 	#include "Windows/WindowsMouseManager.h"
 #elif __APPLE__
@@ -45,6 +47,7 @@
 
 unique_ptr<IKeyManager> _keyManager;
 unique_ptr<IMouseManager> _mouseManager;
+unique_ptr<IAudioInputDevice> _audioInputDevice;
 unique_ptr<Emulator> _emu(new Emulator());
 bool _softwareRenderer = false;
 
@@ -123,6 +126,12 @@ extern "C"
 			_softwareRenderer = softwareRenderer;
 
 			_emu->SetAudioVideoInitCallback(noVideo ? nullptr : InitSoundManager, noAudio ? nullptr : InitRenderer);
+
+			//The PC's microphone or line-in, for the machines that listen to one (opened only while one does)
+#ifdef _WIN32
+			_audioInputDevice.reset(new WasapiCapture(_emu->GetAudioInput()));
+			_emu->GetAudioInput()->SetDevice(_audioInputDevice.get());
+#endif
 
 			if(!noInput) {
 #ifdef _WIN32
@@ -452,6 +461,15 @@ extern "C"
 		return NesConsole::ChooseTapeCardKind(path ? path : "");
 	}
 
+	//Plays the PC's sound input (microphone or line-in) into the running cassette card's player, as
+	//a cassette deck plugged into it would: the right channel to the card, the left to the speaker
+	DllExport void __stdcall InsertNesTapeFromAudioInput()
+	{
+		if(NesConsole* nes = dynamic_cast<NesConsole*>(_emu->GetConsole().get())) {
+			nes->InsertTape(AudioTape::LiveInputPath);
+		}
+	}
+
 	//Puts a tape in the running cassette card's player and starts it
 	DllExport void __stdcall InsertNesTape(char* path)
 	{
@@ -525,7 +543,9 @@ extern "C"
 		if(_emu) {
 			_emu->Stop(true);
 			_emu->Release();
+			_emu->GetAudioInput()->SetDevice(nullptr);
 		}
+		_audioInputDevice.reset();
 
 		_keyManager.reset();
 		_emu.reset();

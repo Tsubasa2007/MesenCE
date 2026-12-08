@@ -5,6 +5,7 @@
     <ClInclude Include="Common.h" />
     <ClInclude Include="DirectInputManager.h" />
     <ClInclude Include="Renderer.h" />
+    <ClInclude Include="WasapiCapture.h" />
     <ClInclude Include="WasapiSoundManager.h" />
     <ClInclude Include="WindowsKeyManager.h" />
     <ClInclude Include="XInputManager.h" />
@@ -14,6 +15,7 @@
   <ItemGroup>
     <ClCompile Include="DirectInputManager.cpp" />
     <ClCompile Include="Renderer.cpp" />
+    <ClCompile Include="WasapiCapture.cpp" />
     <ClCompile Include="WasapiSoundManager.cpp" />
     <ClCompile Include="WindowsKeyManager.cpp" />
     <ClCompile Include="WindowsMouseManager.cpp" />

@@ -7,6 +7,7 @@
 #include "Shared/MessageManager.h"
 #include "Utilities/Audio/AudioFileReader.h"
 #include "Utilities/FolderUtilities.h"
+#include "Shared/Audio/AudioInputReader.h"
 
 //A cassette recorded for the audio-visual cards (see PlqAvCard): speech on the left channel,
 //the card's data on the right, as a pulse train the card's comparator turns into a single bit.
@@ -14,9 +15,15 @@
 //176.4KHz and the speech at 22.05KHz - and the emulation only waits for the thread when it gets
 //ahead of it. Everything the emulation reads comes from the decoded file and nothing else, so a
 //run replays the same however fast the decoding went.
+//Or the PC's sound input, live (LiveInputPath): a cassette deck plugged into the line-in plays
+//its tape into the card the same way - each 44.1KHz input sample spans 4 ticks, the comparator
+//sees the right channel across them and the speaker gets the left. A live tape has no end and
+//no position, and is silent while a movie replays (see AudioInputReader).
 class AudioTape
 {
 public:
+	inline static const string LiveInputPath = "[Audio input]";
+
 	static constexpr uint32_t TickRate = 176400;
 	static constexpr uint32_t SpeechRate = 22050;
 	static constexpr uint32_t TicksPerSpeechSample = TickRate / SpeechRate;
@@ -45,6 +52,37 @@ private:
 	std::mutex _mutex;
 	std::condition_variable _ready;
 	std::thread _thread;
+
+	bool _live = false;
+	AudioInputReader _input;
+	uint64_t _liveSample = UINT64_MAX;
+	int32_t _livePrevious = 0;
+	int32_t _liveData = 0;
+	int16_t _liveSpeech = 0;
+
+	void LivePull()
+	{
+		int16_t left, right;
+		_input.Next(AudioInput::SampleRate, left, right);
+		_livePrevious = _liveData;
+		_liveData = right;
+		_liveSpeech = left;
+	}
+
+	//The input up to the given 44.1KHz sample (_liveSample: the last one taken); a jump - a seek,
+	//or the first read - starts afresh from there
+	void LiveAdvance(uint64_t sample)
+	{
+		if(_liveSample != UINT64_MAX && sample >= _liveSample && sample - _liveSample <= AudioInput::SampleRate) {
+			while(_liveSample < sample) {
+				LivePull();
+				_liveSample++;
+			}
+		} else {
+			LivePull();
+			_liveSample = sample;
+		}
+	}
 
 	inline static std::mutex _cacheLock;
 	inline static shared_ptr<AudioTape> _cache;
@@ -155,6 +193,11 @@ private:
 	}
 
 public:
+	AudioTape(Emulator* emu) : _path(LiveInputPath), _live(true)
+	{
+		_input.Open(emu);
+	}
+
 	AudioTape(const string& path) : _path(path)
 	{
 		_thread = std::thread([this]() { Decode(); });
@@ -170,8 +213,11 @@ public:
 
 	//The same file again is the tape already decoded: a power cycle builds the card anew, and
 	//decoding half an hour of audio each time would hold every reboot up
-	static shared_ptr<AudioTape> Open(const string& path)
+	static shared_ptr<AudioTape> Open(const string& path, Emulator* emu)
 	{
+		if(path == LiveInputPath) {
+			return std::make_shared<AudioTape>(emu);
+		}
 		std::lock_guard<std::mutex> lock(_cacheLock);
 		if(!_cache || _cache->_path != path) {
 			_cache.reset();
@@ -185,6 +231,10 @@ public:
 	//The data line at a tick; past the end of the recording the line is quiet
 	bool GetBit(uint64_t tick)
 	{
+		if(_live) {
+			LiveAdvance(tick >> 2);
+			return _livePrevious + (_liveData - _livePrevious) * (int32_t)(tick & 3) / 4 < Threshold;
+		}
 		if(!WaitFor(tick)) {
 			return false;
 		}
@@ -193,6 +243,10 @@ public:
 
 	int16_t GetSpeech(uint64_t index)
 	{
+		if(_live) {
+			LiveAdvance(index * TicksPerSpeechSample >> 2);
+			return _liveSpeech;
+		}
 		uint64_t tick = index * TicksPerSpeechSample;
 		if(!WaitFor(tick + TicksPerSpeechSample - 1)) {
 			return 0;
@@ -216,6 +270,9 @@ public:
 	//first minute holds no data to tell by.
 	PulseCode DetectPulseCode()
 	{
+		if(_live) {
+			return PulseCode::Unknown;
+		}
 		uint32_t shortCycles = 0;
 		uint32_t long84 = 0;
 		uint32_t long96 = 0;

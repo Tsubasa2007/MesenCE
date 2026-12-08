@@ -3903,6 +3903,7 @@ E
 			<Value ID="TapePlayPause">Play/Pause Tape</Value>
 			<Value ID="TapeSeekBack">Tape Back 10 Seconds</Value>
 			<Value ID="TapeSeekForward">Tape Forward 10 Seconds</Value>
+			<Value ID="TapeAudioInput">Play Tape from Audio Input (Line-in / Microphone)</Value>
 			
 			<Value ID="InsertCoin1">Insert Coin (1)</Value>
 			<Value ID="InsertCoin2">Insert Coin (2)</Value>

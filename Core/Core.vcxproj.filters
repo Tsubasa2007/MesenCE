@@ -991,6 +991,12 @@
     <ClCompile Include="Shared\Audio\BaseSoundManager.cpp">
       <Filter>Shared\Audio</Filter>
     </ClCompile>
+    <ClInclude Include="Shared\Audio\AudioInput.h">
+      <Filter>Shared\Audio</Filter>
+    </ClInclude>
+    <ClInclude Include="Shared\Audio\AudioInputReader.h">
+      <Filter>Shared\Audio</Filter>
+    </ClInclude>
     <ClInclude Include="Shared\Audio\BaseSoundManager.h">
       <Filter>Shared\Audio</Filter>
     </ClInclude>

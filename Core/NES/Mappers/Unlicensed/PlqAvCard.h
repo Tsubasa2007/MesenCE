@@ -90,7 +90,7 @@ private:
 
 	void LoadTape(const string& path)
 	{
-		_tape = AudioTape::Open(path);
+		_tape = AudioTape::Open(path, _emu);
 		_tapeTick = 0;
 		_playing = true;
 		_persistedTapeRom = _emu->GetRomInfo().RomFile.GetFilePath();
@@ -329,7 +329,10 @@ public:
 	//decoded tape stays cached for the card that then plays it.
 	static int ChooseCardKind(const string& path)
 	{
-		switch(AudioTape::Open(path)->DetectPulseCode()) {
+		if(path == AudioTape::LiveInputPath) {
+			return 0;
+		}
+		switch(AudioTape::Open(path, nullptr)->DetectPulseCode()) {
 			case AudioTape::PulseCode::Short: return 1;
 			case AudioTape::PulseCode::Long: return 2;
 			default: return 0;

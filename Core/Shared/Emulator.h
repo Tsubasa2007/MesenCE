@@ -32,6 +32,7 @@ class BaseVideoFilter;
 class ShortcutKeyHandler;
 class SystemActionManager;
 class AudioPlayerHud;
+class AudioInput;
 class GameServer;
 class GameClient;
 
@@ -70,6 +71,9 @@ private:
 	//Temporarily set to null while executing the secondary console for e.g VS DualSystem or dual GB modes.
 	//This prevents the secondary console from interacting with the debugger (because this does not work properly at the moment)
 	Debugger* _internalDebugger = nullptr;
+
+	//First, so it goes last: the machines' readers let go of it as they are destroyed
+	const unique_ptr<AudioInput> _audioInput;
 
 	unique_ptr<thread> _emuThread;
 	unique_ptr<AudioPlayerHud> _audioPlayerHud;
@@ -220,6 +224,7 @@ public:
 	DeserializeResult Deserialize(istream& in, uint32_t fileFormatVersion, bool includeSettings, optional<ConsoleType> consoleType = std::nullopt, bool sendNotification = true);
 
 	SoundMixer* GetSoundMixer() { return _soundMixer.get(); }
+	AudioInput* GetAudioInput() { return _audioInput.get(); }
 	VideoRenderer* GetVideoRenderer() { return _videoRenderer.get(); }
 	VideoDecoder* GetVideoDecoder() { return _videoDecoder.get(); }
 	ShortcutKeyHandler* GetShortcutKeyHandler() { return _shortcutKeyHandler.get(); }

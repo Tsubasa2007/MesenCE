@@ -330,6 +330,12 @@ namespace Mesen.ViewModels
 					ActionType = ActionType.TapeSeekForward,
 					IsVisible = () => IsTapeCard,
 				},
+				//A real cassette deck on the PC's line-in (or a microphone) in place of a recording's file
+				new MainMenuAction() {
+					ActionType = ActionType.TapeAudioInput,
+					IsVisible = () => IsTapeCard,
+					OnClick = () => EmuApi.InsertNesTapeFromAudioInput()
+				},
 
 				//A disc can carry video tracks the machine itself cannot show - its picture comes
 				//from a decoder chip that is not emulated - so they are handed to whatever the

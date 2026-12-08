@@ -47,7 +47,7 @@ private:
 
 	void Load(const string& path, bool play)
 	{
-		_tape = AudioTape::Open(path);
+		_tape = AudioTape::Open(path, _emu);
 		_tick = 0;
 		_playing = play;
 		_persistedRom = _emu->GetRomInfo().RomFile.GetFilePath();

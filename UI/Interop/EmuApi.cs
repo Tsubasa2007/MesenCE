@@ -123,6 +123,7 @@ namespace Mesen.Interop
 		//True while one of the audio-visual cassette cards is running
 		[DllImport(DllPath)][return: MarshalAs(UnmanagedType.I1)] public static extern bool IsNesTapeCard();
 		[DllImport(DllPath)] public static extern void InsertNesTape([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+		[DllImport(DllPath)] public static extern void InsertNesTapeFromAudioInput();
 		//0 = no cassette card / can't tell, 1 = the 普里奇 card, 2 = the 奇老师 card
 		[DllImport(DllPath)] public static extern int GetNesTapeCardKind();
 		[DllImport(DllPath)] public static extern int ChooseNesTapeCardKind([MarshalAs(UnmanagedType.LPUTF8Str)] string path);

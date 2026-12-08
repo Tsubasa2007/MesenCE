@@ -710,6 +710,8 @@
     <ClInclude Include="Shared\InputHud.h" />
     <ClInclude Include="SNES\InternalRegisterTypes.h" />
     <ClInclude Include="SNES\MemoryMappings.h" />
+    <ClInclude Include="Shared\Audio\AudioInput.h" />
+    <ClInclude Include="Shared\Audio\AudioInputReader.h" />
     <ClInclude Include="Shared\Audio\BaseSoundManager.h" />
     <ClInclude Include="Shared\Video\BaseVideoFilter.h" />
     <ClInclude Include="Shared\FirmwareHelper.h" />

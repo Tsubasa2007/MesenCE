@@ -710,6 +710,7 @@ namespace Mesen.Debugger.Utilities
 		TapePlayPause,
 		TapeSeekBack,
 		TapeSeekForward,
+		TapeAudioInput,
 
 		[IconFile("Coins")]
 		InsertCoin1,

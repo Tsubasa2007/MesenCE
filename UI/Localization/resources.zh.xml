@@ -1827,6 +1827,7 @@ bank 越小，通常 PNG 文件越少
 			<Value ID="TapePlayPause">播放/暂停磁带</Value>
 			<Value ID="TapeSeekBack">磁带后退 10 秒</Value>
 			<Value ID="TapeSeekForward">磁带前进 10 秒</Value>
+			<Value ID="TapeAudioInput">从音频输入放磁带（线路输入 / 麦克风）</Value>
 			<Value ID="InsertCoin1">投币（1）</Value>
 			<Value ID="InsertCoin2">投币（2）</Value>
 			<Value ID="InsertCoin3">投币（3 - DualSystem）</Value>
