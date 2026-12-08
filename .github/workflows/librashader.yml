@@ -1,0 +1,83 @@
+name: Build librashader
+
+# Builds the librashader C API library that the Windows and Linux builds package (see
+# get-librashader-action) and publishes it as a release of this repository, so the builds do not
+# depend on another repository's build artifacts, which GitHub deletes after 90 days.
+# Run by hand when LIBRASHADER_REF changes; the release is a pre-release, so it never counts as
+# this repository's latest release.
+
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  LIBRASHADER_REPO: SourMesen/librashader
+  LIBRASHADER_REF: 01febce641d9e97ff99bfa266bcb17343609e296
+  RELEASE_TAG: librashader-01febce
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, output: x64-windows, features: runtime-d3d11}
+          - {os: ubuntu-22.04, output: x64-ubuntu, features: runtime-opengl}
+          - {os: ubuntu-22.04-arm, output: arm-ubuntu, features: runtime-opengl}
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.output }}
+    steps:
+      - name: Checkout librashader
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.LIBRASHADER_REPO }}
+          ref: ${{ env.LIBRASHADER_REF }}
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build dynamic library
+        run: cargo run -p librashader-build-script -- --profile optimized -- --no-default-features --features ${{ matrix.features }}
+
+      - name: Stage C header for upload
+        shell: bash
+        run: cp include/librashader.h target/optimized/librashader.h
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: librashader-${{ matrix.output }}
+          path: target/optimized/librashader.*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Zip each platform's files
+        shell: bash
+        run: |
+          mkdir -p release
+          for d in artifacts/librashader-*; do
+            (cd "$d" && zip -q -r "$GITHUB_WORKSPACE/release/$(basename "$d").zip" .)
+          done
+          ls -l release
+
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="librashader built from ${LIBRASHADER_REPO}@${LIBRASHADER_REF}, for the Windows and Linux builds (see .github/workflows/librashader.yml)."
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release/*.zip --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$RELEASE_TAG" release/*.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "$RELEASE_TAG" --notes "$notes" --prerelease --latest=false
+          fi
