@@ -41,6 +41,7 @@
 #include "NES/Mappers/Bung/DrPcJrMapper.h"
 #include "NES/Mappers/Bbk/Yuyin2Mapper.h"
 #include "NES/Mappers/Yuxing/YuxingMapper.h"
+#include "NES/Mappers/Yuxing/YuxingV40.h"
 #include "NES/Mappers/Sb2k/Sb2kMapper.h"
 #include "NES/Mappers/Sb2k/Sb2kPpu.h"
 #include "Shared/Emulator.h"
@@ -1292,6 +1293,10 @@ void NesConsole::InitializeInputDevices(GameInputType inputType, GameSystem syst
 	} else if(inputType == GameInputType::KedaKeyboard && dynamic_cast<Subor560*>(mapper)) {
 		//Subor560 runs this keyboard's scan; the device only says which keys are down
 		log("[Input] Keda keyboard connected");
+		expDevice = ControllerType::Sb2kKeyboard;
+	} else if(inputType == GameInputType::IbmKeyboard && dynamic_cast<YuxingV40*>(mapper)) {
+		//YuxingV40 runs this keyboard's protocol; the device only says which keys are down
+		log("[Input] XT keyboard connected");
 		expDevice = ControllerType::Sb2kKeyboard;
 	} else if(inputType == GameInputType::SuborKeyboard) {
 		//The keyboard alone, both joypads still plugged in

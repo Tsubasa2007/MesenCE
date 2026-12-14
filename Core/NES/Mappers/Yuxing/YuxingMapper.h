@@ -4,7 +4,6 @@
 #include "NES/BaseNesPpu.h"
 #include "NES/NesConsole.h"
 #include "NES/NesCpu.h"
-#include "NES/Input/Sb2kKeyboard.h"
 #include "NES/Input/SuborKeyboard.h"
 #include "NES/Input/YuxingKeyboard.h"
 #include "NES/Input/YuxingMouse.h"
@@ -13,6 +12,7 @@
 #include "NES/Mappers/Bbk/PcFdc.h"
 #include "NES/Mappers/Yuxing/YuxingModem.h"
 #include "NES/Mappers/Yuxing/YuxingVcdDrive.h"
+#include "NES/Mappers/Yuxing/YuxingXtKeyboard.h"
 #include "NES/Mappers/Unlicensed/AudioTape.h"
 #include "NES/Mappers/Unlicensed/TapeDeck.h"
 #include "NES/NesControlManager.h"
@@ -195,16 +195,8 @@ private:
 	//Key matrix row select - 14 bits, written as two halves through $4202/$4203
 	uint16_t _keyRowMask = 0;
 
-	//XT keyboard state (V5.0 only) - see the XT* helpers. Named after the reference
-	//emulator's EXPAD_XT_Keyboard members so the two can be compared line by line.
-	bool _xtOut = false;
-	bool _xtEnabled = false;
-	bool _xtLsb = false;
-	bool _xtMsb = false;
-	bool _xtB1 = false;
-	bool _xtB2 = false;
-	uint8_t _xtScan = 0;
-	uint8_t _xtScanPrev = 0;
+	//The V5.0's keyboard - see YuxingXtKeyboard
+	YuxingXtKeyboard _xt;
 
 	//$5002: bit 1 clear = the VCD player's own screen is showing, set = normal machine
 	//screen. The V9.2 models power on in VCD mode; every other revision reads it as 2.
@@ -1003,7 +995,7 @@ protected:
 				//its devices behind the mapper's back
 				UpdateMouseMode();
 				if(UsesXtKeyboard()) {
-					XtSync();
+					_xt.Sync(_console);
 				}
 			}
 		}
@@ -1047,14 +1039,7 @@ protected:
 		AddRegisterRange(0x4016, 0x4016, MemoryOperation::Write);
 
 		_keyRowMask = 0;
-		_xtOut = false;
-		_xtEnabled = false;
-		_xtLsb = false;
-		_xtMsb = false;
-		_xtB1 = false;
-		_xtB2 = false;
-		_xtScan = 0;
-		_xtScanPrev = 0;
+		_xt.Reset();
 		_reg4800 = 0;
 		_reg5500 = 0;
 		_reg5501 = 0;
@@ -1159,7 +1144,7 @@ protected:
 					value |= 0x02;
 				}
 				if(UsesXtKeyboard()) {
-					value |= (addr == 0x4016) ? XtRead4016() : XtRead4017();
+					value |= _xt.Read(addr);
 				}
 				if(addr == 0x4017 && _modem.IsPortActive()) {
 					value = (uint8_t)((value & ~0x02) | _modem.PortRead());
@@ -1254,7 +1239,7 @@ protected:
 					_modem.PortWrite(value, _console->GetCpu()->GetCycleCount());
 				}
 				if(UsesXtKeyboard()) {
-					XtWrite4016(value);
+					_xt.Write4016(value);
 				}
 				//$FF/$FE switches the serial link to the keyboard
 				if(_driveLink && !_vcdMode && (value == 0xFF || value == 0xFE)) {
@@ -1603,124 +1588,6 @@ protected:
 		}
 		_vcd.KeyTypematic = _modem.IsInUse();
 		_vcd.KeyClock = _console->GetCpu()->GetCycleCount();
-	}
-
-	//===== XT keyboard (V5.0) =====
-	//
-	//The V5.0 predates the key matrix: its BIOS talks to a plain PC/XT keyboard over
-	//$4016/$4017 instead, which is why the matrix registers ($4202/$4203/$4207) are never
-	//touched by this machine. Ported from the reference emulator's EXPAD_XT_Keyboard,
-	//whose author notes the protocol was reconstructed from the BIOS rather than from the
-	//hardware - so it is transcribed here rather than tidied.
-	//
-	//The BIOS writes a command to $4016 to say which half of the scan code it wants
-	//($05 = high nibble, $07 = low nibble, $06 = idle/clear), reads $4016 bit 1 back as
-	//the handshake ("both halves have been asked for"), and takes the nibble itself off
-	//$4017 in an inverted, shifted form.
-	//
-	//The device lives in the mapper rather than in a control device of its own because the
-	//mapper already owns these two addresses for every YuXing machine; the key states come
-	//from Sb2kKeyboard, which reports the same scan-code set 1 that an XT keyboard sends.
-
-	//Sample the keyboard once a frame, exactly as the reference emulator's Sync() does.
-	void XtSync()
-	{
-		shared_ptr<Sb2kKeyboard> keyboard = _console->GetControlManager()->GetControlDevice<Sb2kKeyboard>();
-
-		_xtEnabled = false;
-		_xtScanPrev = _xtScan;
-
-		if(keyboard) {
-			//The reference sweeps DirectInput's key array in order and stops at the first key
-			//it finds held. DirectInput's indices are the scan codes themselves, so walking
-			//the codes in ascending order visits the keys in the same order it does - which
-			//matters because only one key is ever reported, and this decides which one wins.
-			int32_t bestCode = -1;
-			for(uint8_t i = 0; i < Sb2kKeyboard::KeyCount; i++) {
-				if(keyboard->IsPressed(i)) {
-					uint8_t code = Sb2kKeyboard::GetScanCode(i);
-					if(bestCode < 0 || code < bestCode) {
-						bestCode = code;
-					}
-				}
-			}
-
-			if(bestCode >= 0) {
-				//Bit 7 is the break flag on this bus, so an extended key reports as the
-				//unextended one it shares a code with - the arrow keys arrive as the numpad
-				//keys, which is what an XT keyboard has instead of them.
-				_xtScan = (uint8_t)(bestCode & 0x7F);
-				_xtEnabled = true;
-			}
-		}
-
-		if(!_xtEnabled) {
-			//Nothing held: send the break code for whatever was last down
-			_xtScan = (uint8_t)(_xtScanPrev | 0x80);
-			_xtEnabled = true;
-		}
-
-		if(_xtScanPrev & 0x80) {
-			//The break code was already sent last frame - send nothing until something
-			//changes, so a release is reported once rather than held forever
-			_xtEnabled = false;
-		}
-	}
-
-	//$4016 bit 1: set once the BIOS has asked for both halves of the scan code
-	uint8_t XtRead4016()
-	{
-		return (_xtB1 && _xtB2) ? 0x02 : 0x00;
-	}
-
-	//$4017: the requested nibble, inverted and shifted, with bit 4 carrying the nibble's
-	//top bit
-	uint8_t XtRead4017()
-	{
-		if(!_xtEnabled) {
-			return 0;
-		}
-
-		if(_xtMsb) {
-			uint8_t high = _xtScan & 0xF0;
-			return (uint8_t)(((high ^ 0xFF) >> 3) & (high > 0x70 ? 0x0F : 0x1F));
-		}
-
-		if(_xtLsb) {
-			uint8_t low = _xtScan & 0x0F;
-			return (uint8_t)((((low ^ 0xFF) << 1) & 0x0F) | (low > 7 ? 0x00 : 0x10));
-		}
-
-		return 0;
-	}
-
-	//$4016 commands. Only $05/$06/$07 mean anything; the BIOS writes the others while
-	//strobing the joypad and the reference ignores them there too.
-	void XtWrite4016(uint8_t value)
-	{
-		switch(value) {
-			case 0x05:
-				_xtOut = !_xtOut;
-				_xtMsb = true;
-				_xtLsb = false;
-				_xtB1 = true;
-				break;
-
-			case 0x06:
-				_xtOut = false;
-				_xtMsb = false;
-				_xtLsb = false;
-				_xtB1 = false;
-				_xtB2 = false;
-				break;
-
-			case 0x07:
-				_xtOut = !_xtOut;
-				_xtMsb = false;
-				_xtLsb = true;
-				_xtB2 = true;
-				break;
-		}
 	}
 
 	uint8_t ReadKeyMatrix()
@@ -2305,8 +2172,7 @@ public:
 		SV(_mmc3Chr01); SV(_mmc3Chr23); SV(_mmc3Chr4); SV(_mmc3Chr5); SV(_mmc3Chr6); SV(_mmc3Chr7);
 		SV(_mmc3IrqLatch); SV(_mmc3IrqCounter); SV(_mmc3IrqPreset); SV(_mmc3IrqPresetVbl); SV(_mmc3IrqReloadForced);
 		SV(_mmc3IrqEnable); SV(_lastPpuScanline); SV(_lastBandScanline); SV(_lastSplitBand);
-		SV(_xtOut); SV(_xtEnabled); SV(_xtLsb); SV(_xtMsb); SV(_xtB1); SV(_xtB2);
-		SV(_xtScan); SV(_xtScanPrev);
+		_xt.Serialize(s);
 		SV(_lpcReceiving); SV(_lpcNibbleCount); SV(_lpcByte);
 		SV(_lpcAudio);
 		SV(_printer); SV(_lptLast); SV(_lptShift); SV(_modem); SV(_modemIrq);

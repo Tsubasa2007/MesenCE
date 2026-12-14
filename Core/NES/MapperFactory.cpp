@@ -487,11 +487,11 @@ BaseMapper* MapperFactory::GetMapperFromID(RomData& romData)
 			//The VirtuaNES-BBK fork uses mapper 169 for the YuXing learning machines.
 			//The BIOS carries the machine revision in its PRG CRC32 - see YuxingMapper.
 			romData.Info.System = GameSystem::Dendy;
-			if(romData.Info.Hash.PrgCrc32 == YuxingV40::PrgCrc) {
-				//The V4.0 is a board of its own, with the Family Basic keyboard
+			if(YuxingV40::IsV40(romData.Info.Hash.PrgCrc32)) {
+				//The V4.0 is a board of its own, with the Family Basic keyboard (V4.0A) or a PC/XT one (V4.0C)
 				//50Hz like the Dendy-timed YuXing machines, but not Dendy itself - see YuxingV40
 				romData.Info.System = GameSystem::NesPal;
-				romData.Info.InputType = GameInputType::FamilyBasicKeyboard;
+				romData.Info.InputType = YuxingV40::UsesXtKeyboard(romData.Info.Hash.PrgCrc32) ? GameInputType::IbmKeyboard : GameInputType::FamilyBasicKeyboard;
 				romData.Info.HasBattery = true;
 				return new YuxingV40();
 			}

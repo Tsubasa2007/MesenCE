@@ -215,6 +215,7 @@
     <ClInclude Include="NES\Mappers\Yuxing\YuxingServerData.h" />
     <ClInclude Include="NES\Mappers\Yuxing\YuxingModem.h" />
     <ClInclude Include="NES\Mappers\Yuxing\YuxingV40.h" />
+    <ClInclude Include="NES\Mappers\Yuxing\YuxingXtKeyboard.h" />
     <ClInclude Include="NES\Mappers\Yuxing\YuxingVcdDrive.h" />
     <ClInclude Include="NES\Mappers\Yuxing\YuxingVcdMenu.h" />
     <ClInclude Include="NES\Mappers\Mmc3Variants\McAcc.h" />
