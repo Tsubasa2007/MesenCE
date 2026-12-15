@@ -148,7 +148,11 @@ protected:
 		}
 	}
 
-	void UpdateState()
+	//Multicarts that put this ASIC inside an outer bank (mapper 394) translate the pages here
+	virtual uint16_t GetOuterPrgPage(uint16_t page) { return page; }
+	virtual uint16_t GetOuterChrPage(uint16_t page) { return page; }
+
+	virtual void UpdateState()
 	{
 		UpdatePrgState();
 		UpdateChrState();
@@ -176,28 +180,28 @@ protected:
 
 		switch(_prgMode & 0x03) {
 			case 0:
-				SelectPrgPage4x(0, (_prgMode & 0x04) ? prgRegs[3] : 0x3C);
+				SelectPrgPage4x(0, GetOuterPrgPage((_prgMode & 0x04) ? prgRegs[3] << 2 : 0x3C));
 				if(_enablePrgAt6000) {
-					SetCpuMemoryMapping(0x6000, 0x7FFF, prgRegs[3] * 4 + 3, PrgMemoryType::PrgRom);
+					SetCpuMemoryMapping(0x6000, 0x7FFF, GetOuterPrgPage(prgRegs[3] * 4 + 3), PrgMemoryType::PrgRom);
 				}
 				break;
 
 			case 1:
-				SelectPrgPage2x(0, prgRegs[1] << 1);
-				SelectPrgPage2x(1, (_prgMode & 0x04) ? prgRegs[3] : 0x3E);
+				SelectPrgPage2x(0, GetOuterPrgPage(prgRegs[1] << 1));
+				SelectPrgPage2x(1, GetOuterPrgPage((_prgMode & 0x04) ? prgRegs[3] << 1 : 0x3E));
 				if(_enablePrgAt6000) {
-					SetCpuMemoryMapping(0x6000, 0x7FFF, prgRegs[3] * 2 + 1, PrgMemoryType::PrgRom);
+					SetCpuMemoryMapping(0x6000, 0x7FFF, GetOuterPrgPage(prgRegs[3] * 2 + 1), PrgMemoryType::PrgRom);
 				}
 				break;
 
 			case 2:
 			case 3:
-				SelectPrgPage(0, prgRegs[0]);
-				SelectPrgPage(1, prgRegs[1]);
-				SelectPrgPage(2, prgRegs[2]);
-				SelectPrgPage(3, (_prgMode & 0x04) ? prgRegs[3] : 0x3F);
+				SelectPrgPage(0, GetOuterPrgPage(prgRegs[0]));
+				SelectPrgPage(1, GetOuterPrgPage(prgRegs[1]));
+				SelectPrgPage(2, GetOuterPrgPage(prgRegs[2]));
+				SelectPrgPage(3, GetOuterPrgPage((_prgMode & 0x04) ? prgRegs[3] : 0x3F));
 				if(_enablePrgAt6000) {
-					SetCpuMemoryMapping(0x6000, 0x7FFF, prgRegs[3], PrgMemoryType::PrgRom);
+					SetCpuMemoryMapping(0x6000, 0x7FFF, GetOuterPrgPage(prgRegs[3]), PrgMemoryType::PrgRom);
 				}
 				break;
 		}
@@ -250,24 +254,24 @@ protected:
 
 		switch(_chrMode) {
 			case 0:
-				SelectChrPage8x(0, chrRegs[0] << 3);
+				SelectChrPage8x(0, GetOuterChrPage(chrRegs[0] << 3));
 				break;
 
 			case 1:
-				SelectChrPage4x(0, chrRegs[_chrLatch[0]] << 2);
-				SelectChrPage4x(1, chrRegs[_chrLatch[1]] << 2);
+				SelectChrPage4x(0, GetOuterChrPage(chrRegs[_chrLatch[0]] << 2));
+				SelectChrPage4x(1, GetOuterChrPage(chrRegs[_chrLatch[1]] << 2));
 				break;
 
 			case 2:
-				SelectChrPage2x(0, chrRegs[0] << 1);
-				SelectChrPage2x(1, chrRegs[2] << 1);
-				SelectChrPage2x(2, chrRegs[4] << 1);
-				SelectChrPage2x(3, chrRegs[6] << 1);
+				SelectChrPage2x(0, GetOuterChrPage(chrRegs[0] << 1));
+				SelectChrPage2x(1, GetOuterChrPage(chrRegs[2] << 1));
+				SelectChrPage2x(2, GetOuterChrPage(chrRegs[4] << 1));
+				SelectChrPage2x(3, GetOuterChrPage(chrRegs[6] << 1));
 				break;
 
 			case 3:
 				for(int i = 0; i < 8; i++) {
-					SelectChrPage(i, chrRegs[i]);
+					SelectChrPage(i, GetOuterChrPage(chrRegs[i]));
 				}
 				break;
 		}
@@ -429,7 +433,7 @@ protected:
 			if((_advancedNtControl || _romInfo.MapperID == 211) && _romInfo.MapperID != 90) {
 				uint8_t ntIndex = ((addr & 0x2FFF) - 0x2000) / 0x400;
 				if(_disableNtRam || (_ntLowRegs[ntIndex] & 0x80) != (_ntRamSelectBit & 0x80)) {
-					uint16_t chrPage = _ntLowRegs[ntIndex] | (_ntHighRegs[ntIndex] << 8);
+					uint16_t chrPage = GetOuterChrPage(_ntLowRegs[ntIndex] | (_ntHighRegs[ntIndex] << 8));
 					uint32_t chrOffset = chrPage * 0x400 + (addr & 0x3FF);
 					if(_chrRomSize > chrOffset) {
 						return _chrRom[chrOffset];

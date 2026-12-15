@@ -2508,6 +2508,9 @@
     <ClInclude Include="NES\Mappers\JyCompany\Mapper91.h">
       <Filter>NES\Mappers\JyCompany</Filter>
     </ClInclude>
+    <ClInclude Include="NES\Mappers\JyCompany\Mapper394.h">
+      <Filter>NES\Mappers\JyCompany</Filter>
+    </ClInclude>
     <ClInclude Include="NES\Mappers\Unlicensed\Nanjing.h">
       <Filter>NES\Mappers\Unlicensed</Filter>
     </ClInclude>

@@ -40,6 +40,7 @@
 #include "NES/Mappers/JyCompany/JyCompany.h"
 #include "NES/Mappers/JyCompany/Mapper35.h"
 #include "NES/Mappers/JyCompany/Mapper91.h"
+#include "NES/Mappers/JyCompany/Mapper394.h"
 #include "NES/Mappers/Kaiser/Kaiser202.h"
 #include "NES/Mappers/Kaiser/Kaiser7012.h"
 #include "NES/Mappers/Kaiser/Kaiser7013B.h"
@@ -753,6 +754,8 @@ BaseMapper* MapperFactory::GetMapperFromID(RomData& romData)
 		case 350: break; //891227
 
 		case 366: return new BmcGn45();
+
+		case 394: return new Mapper394(); //HSK007
 
 		case 405:
 			//UMC UM6578. Submapper 3 is the Subor SB-2000, the same machine the BBK fork files
