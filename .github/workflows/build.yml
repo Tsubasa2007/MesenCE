@@ -180,14 +180,12 @@ jobs:
     if: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository) }}
     strategy:
       matrix:
-        compiler: [clang, clang_aot]
+        compiler: [clang_aot]
         platform: [
           {os: macos-15-intel, arch: x64},
           {os: macos-15, arch: arm64}
         ]
         include:
-          - compiler: clang
-            make_flags: ""
           - compiler: clang_aot
             make_flags: "USE_AOT=true"
       fail-fast: false
@@ -204,18 +202,8 @@ jobs:
         with:
           dotnet-version: 10.x
 
-      - name: Install dependencies
-        run: |
-          brew install sdl2 ccache
-
-      - name: Get brew prefix
-        run: |
-          echo "brewPrefix=$(brew --prefix)" >> "$GITHUB_ENV"
-
-      - name: Setup CCache
-        uses: ./.github/actions/setup-ccache-action
-        with:
-          ccache-path: '${{ env.brewPrefix }}/opt/ccache/libexec'
+      # No brew (as upstream 19bc9e09a): the build needs no SDL2, and brew on the Intel runners compiles every package
+      # itself, which takes hours
 
       - name: Write commit SHA1 to file
         uses: ./.github/actions/build-sha1-action
