@@ -83,6 +83,7 @@ namespace Mesen.ViewModels
 		{
 			if(Nes != null) {
 				Nes.OriginalConfig.BbkDiskFolder = ConfigManager.Config.Nes.BbkDiskFolder;
+				Nes.OriginalConfig.BbkDiskFolders = new(ConfigManager.Config.Nes.BbkDiskFolders);
 			}
 		}
 

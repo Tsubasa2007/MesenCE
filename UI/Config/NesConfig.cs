@@ -55,6 +55,8 @@ namespace Mesen.Config
 		[ObservableProperty] public partial bool FloppyWriteProtected { get; set; } = true;
 		[ObservableProperty] public partial Bt686Board Bt686Board { get; set; } = Bt686Board.Later;
 		[ObservableProperty] public partial string BbkDiskFolder { get; set; } = "";
+		//The disk list's folder for each BIOS, by its file name: every machine keeps its own disks
+		[ObservableProperty] public partial Dictionary<string, string> BbkDiskFolders { get; set; } = new();
 		[ObservableProperty] public partial string BbkPcLinkFolder { get; set; } = "";
 		[ObservableProperty] public partial VsDualOutputOption VsDualVideoOutput { get; set; } = VsDualOutputOption.Both;
 		[ObservableProperty] public partial VsDualOutputOption VsDualAudioOutput { get; set; } = VsDualOutputOption.Both;
@@ -144,11 +146,41 @@ namespace Mesen.Config
 		[ObservableProperty] public partial Int32 InputScanline { get; set; } = 241;
 		[ObservableProperty] public partial UInt32[] UserPalette { get; set; } = new UInt32[64] { 0xFF666666, 0xFF002A88, 0xFF1412A7, 0xFF3B00A4, 0xFF5C007E, 0xFF6E0040, 0xFF6C0600, 0xFF561D00, 0xFF333500, 0xFF0B4800, 0xFF005200, 0xFF004F08, 0xFF00404D, 0xFF000000, 0xFF000000, 0xFF000000, 0xFFADADAD, 0xFF155FD9, 0xFF4240FF, 0xFF7527FE, 0xFFA01ACC, 0xFFB71E7B, 0xFFB53120, 0xFF994E00, 0xFF6B6D00, 0xFF388700, 0xFF0C9300, 0xFF008F32, 0xFF007C8D, 0xFF000000, 0xFF000000, 0xFF000000, 0xFFFFFEFF, 0xFF64B0FF, 0xFF9290FF, 0xFFC676FF, 0xFFF36AFF, 0xFFFE6ECC, 0xFFFE8170, 0xFFEA9E22, 0xFFBCBE00, 0xFF88D800, 0xFF5CE430, 0xFF45E082, 0xFF48CDDE, 0xFF4F4F4F, 0xFF000000, 0xFF000000, 0xFFFFFEFF, 0xFFC0DFFF, 0xFFD3D2FF, 0xFFE8C8FF, 0xFFFBC2FF, 0xFFFEC4EA, 0xFFFECCC5, 0xFFF7D8A5, 0xFFE4E594, 0xFFCFEF96, 0xFFBDF4AB, 0xFFB3F3CC, 0xFFB5EBF2, 0xFFB8B8B8, 0xFF000000, 0xFF000000 };
 
-		//The disk list's folder: the one the user picked, or Mesen.exe's own folder (where the
+		//The disk list's folder: the one last picked while the loaded BIOS was running; for a BIOS
+		//that has none yet, the one last picked on any machine; or Mesen.exe's own folder (where the
 		//BIOSes are kept) when none is set - not the folder of whatever rom happens to be loaded
 		public string GetBbkDiskFolder()
 		{
+			string bios = GetLoadedRomName();
+			if(bios.Length > 0 && BbkDiskFolders.TryGetValue(bios, out string? folder) && !string.IsNullOrEmpty(folder)) {
+				return folder;
+			}
 			return string.IsNullOrEmpty(BbkDiskFolder) ? ConfigManager.DefaultPortableFolder : BbkDiskFolder;
+		}
+
+		//Remembers the folder picked in the disk list, for the loaded BIOS and as the default for the others
+		public void SetBbkDiskFolder(string folder)
+		{
+			string bios = GetLoadedRomName();
+			if(bios.Length > 0) {
+				BbkDiskFolders[bios] = folder;
+			}
+			BbkDiskFolder = folder;
+		}
+
+		private static string GetLoadedRomName()
+		{
+			return EmuApi.IsRunning() ? EmuApi.GetRomInfo().GetRomName() : "";
+		}
+
+		//The folder last sent to the core: a newly loaded BIOS sends its own when it differs
+		private static string _appliedBbkDiskFolder = "";
+
+		public void ApplyBbkDiskFolderForLoadedRom()
+		{
+			if(GetBbkDiskFolder() != _appliedBbkDiskFolder) {
+				ApplyConfig();
+			}
 		}
 
 		public void ApplyConfig()
@@ -159,7 +191,8 @@ namespace Mesen.Config
 
 			//Encode the disk folder into the fixed 1000-byte field, leaving room for the null terminator
 			byte[] bbkDiskFolder = new byte[1000];
-			byte[] bbkDiskFolderBytes = System.Text.Encoding.UTF8.GetBytes(GetBbkDiskFolder());
+			_appliedBbkDiskFolder = GetBbkDiskFolder();
+			byte[] bbkDiskFolderBytes = System.Text.Encoding.UTF8.GetBytes(_appliedBbkDiskFolder);
 			Array.Copy(bbkDiskFolderBytes, bbkDiskFolder, Math.Min(bbkDiskFolderBytes.Length, 999));
 			byte[] bbkPcLinkFolder = new byte[1000];
 			byte[] bbkPcLinkFolderBytes = System.Text.Encoding.UTF8.GetBytes(BbkPcLinkFolder ?? "");

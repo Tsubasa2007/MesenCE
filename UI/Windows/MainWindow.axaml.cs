@@ -369,6 +369,9 @@ namespace Mesen.Windows
 					});
 
 					GameConfig.LoadGameConfig(romInfo).ApplyConfig();
+					//Each BIOS lists the disks of the folder last picked while it ran. Sent before
+					//the machine starts, so the disk it boots from is looked for there too.
+					ConfigManager.Config.Nes.ApplyBbkDiskFolderForLoadedRom();
 
 					GameLoadedEventParams evtParams = Marshal.PtrToStructure<GameLoadedEventParams>(e.Parameter);
 					if(!evtParams.IsPowerCycle) {
