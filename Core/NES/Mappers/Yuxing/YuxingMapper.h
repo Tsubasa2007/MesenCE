@@ -1147,7 +1147,12 @@ protected:
 					value |= _xt.Read(addr);
 				}
 				if(addr == 0x4017 && _modem.IsPortActive()) {
-					value = (uint8_t)((value & ~0x02) | _modem.PortRead());
+					//The modem is plugged into this port: bit 1 is its data, bit 0 its clear-to-send
+					//(low: ready), which the program checks before every byte. The mouse answers on
+					//both ports, but these programs read it on $4016 ($EC = $21); left on bit 0 here,
+					//a mouse bit stopped high (nothing clocks it in the browser) is a modem that is
+					//never ready, and the program waits to send for ever.
+					value = (uint8_t)((value & ~0x03) | _modem.PortRead((_console->GetCpu()->GetState().PS & PSFlags::Interrupt) != 0, _console->GetCpu()->GetCycleCount()));
 				}
 				return value | vcdValue;
 			}

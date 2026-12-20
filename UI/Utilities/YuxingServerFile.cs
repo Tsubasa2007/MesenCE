@@ -23,8 +23,8 @@ namespace Mesen.Utilities
 
 		//网友天地's forums, in the program's order
 		private static readonly string[] Forums = {
-			"广而告之", "新手加油站", "英语沙龙", "非常校园", "夕阳红", "体育", "新干线", "游戏迷俱乐部", "健康乐园",
-			"股市风云", "网络作家", "天地行"
+			"广而告之", "新手加油站", "英语沙龙", "非常校园", "夕阳红", "体育新干线", "游戏迷俱乐部", "健康乐园",
+			"股市风云", "网络作家", "天地行", "笑林广记"
 		};
 
 		private const string DefaultHome = "裕兴浏览器 主页\n" +

@@ -86,6 +86,21 @@ private:
 	uint32_t _portWait = 0;
 	bool _portIrq = false;
 	bool _dialPadded = false;
+	//A byte read by polling instead ($D038 in the earliest program, its 网上对话 list waiting for a
+	//call): interrupts off, RTS up and $4017 read at once. It takes a start bit as three reads of 0,
+	//then eight data bits, least significant first, then a stop bit of 1 - the bits still to give,
+	//and whether this read is the first since RTS went up (no other reader reads $4017 then).
+	//"At once" is a few cycles (V1.0: 4): the later programs raise the same bit to latch the mouse
+	//and check clear-to-send with interrupts off long after, and that read must not start a byte.
+	//A byte whose reader stops reading goes back to the front of the queue.
+	static constexpr uint32_t PollStartCycles = 16;
+	static constexpr uint32_t PollGiveUpCycles = 2000;
+	uint16_t _pollFrame = 0;
+	uint8_t _pollBits = 0;
+	bool _pollArmed = false;
+	uint64_t _pollArmCycle = 0;
+	uint8_t _pollByte = 0;
+	uint32_t _pollIdle = 0;
 
 	void Push(uint8_t value)
 	{
@@ -287,9 +302,17 @@ public:
 	//check, and those reads must not take bits; the handler is what comes after the IRQ.
 	void PortClock(bool listening)
 	{
+		if(_pollBits && ++_pollIdle > PollGiveUpCycles) {
+			_pollBits = 0;
+			if(_rxCount < RxSize) {
+				_rxHead = (_rxHead + RxSize - 1) % RxSize;
+				_rx[_rxHead] = _pollByte;
+				_rxCount++;
+			}
+		}
 		if(_portWait) {
 			_portWait--;
-		} else if(listening && _portRts && _portPhase == 0 && _portBits == 0 && _rxCount > 0) {
+		} else if(listening && _portRts && _portPhase == 0 && _portBits == 0 && _pollBits == 0 && _rxCount > 0) {
 			_portShift = _rx[_rxHead];
 			_rxHead = (_rxHead + 1) % RxSize;
 			_rxCount--;
@@ -322,6 +345,8 @@ public:
 					_portWait = PortGapCycles;
 				}
 				_portRts = value == 1;
+				_pollArmed = value == 1;
+				_pollArmCycle = cycle;
 			}
 		} else if(_portPhase <= 8) {
 			if(value == 1) {
@@ -341,10 +366,27 @@ public:
 		}
 	}
 
-	//The handler's reads of $4017; the first lets go of the IRQ line
-	uint8_t PortRead()
+	//The handler's reads of $4017; the first lets go of the IRQ line. With interrupts off, the polled
+	//reader's (see _pollFrame)
+	uint8_t PortRead(bool interruptsOff, uint64_t cycle)
 	{
 		_portIrq = false;
+		bool armed = _pollArmed && cycle - _pollArmCycle <= PollStartCycles;
+		_pollArmed = false;
+		if(_portBits == 0 && _pollBits == 0 && armed && interruptsOff && _portRts && _rxCount > 0) {
+			_pollByte = _rx[_rxHead];
+			_pollFrame = (uint16_t)(0x800 | (_pollByte << 3));
+			_rxHead = (_rxHead + 1) % RxSize;
+			_rxCount--;
+			_pollBits = 12;
+		}
+		if(_pollBits) {
+			_pollIdle = 0;
+			uint8_t pollBit = (uint8_t)((_pollFrame & 1) << 1);
+			_pollFrame >>= 1;
+			_pollBits--;
+			return pollBit;
+		}
 		if(_portBits == 0) {
 			return 0;
 		}
@@ -373,6 +415,12 @@ public:
 		_portPhase = _portBits = 0;
 		_portActive = _portRts = _portIrq = _dialPadded = false;
 		_portWait = 0;
+		_pollFrame = 0;
+		_pollBits = 0;
+		_pollArmed = false;
+		_pollArmCycle = 0;
+		_pollByte = 0;
+		_pollIdle = 0;
 	}
 
 	void Clock()
@@ -478,5 +526,6 @@ public:
 		SV(_host); SV(_online); SV(_inUse); SV(_plusCount); SV(_charDelay);
 		SV(_portPhase); SV(_portByte); SV(_portCycle); SV(_portActive); SV(_portRts);
 		SV(_portShift); SV(_portBits); SV(_portWait); SV(_portIrq); SV(_dialPadded);
+		SV(_pollFrame); SV(_pollBits); SV(_pollArmed); SV(_pollArmCycle); SV(_pollByte); SV(_pollIdle);
 	}
 };

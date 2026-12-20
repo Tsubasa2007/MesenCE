@@ -176,6 +176,12 @@ private:
 	int32_t _link = -1;
 	BrowseInput _browseInput = BrowseInput::Keys;
 	vector<uint8_t> _address;
+	//The earliest program's address box opened by Ctrl-C, where "exit" leaves (not the one of g)
+	bool _breakAddress = false;
+	//网上对话: a message to oneself, sent back as a call once the delay has run
+	static constexpr uint32_t CallDelayCycles = 1770000 * 3 / 2;
+	vector<uint8_t> _call;
+	uint32_t _callDelay = 0;
 	//A page asked of the UI and not come yet, and whether the address it replaces goes on the history
 	bool _fetching = false;
 	//Cycles, once the status of an 'm' has gone out, before its page is asked for
@@ -183,6 +189,13 @@ private:
 	uint32_t _homeDelay = 0;
 	//The earliest program's library (LS): a directory of the content
 	uint8_t _library = 16;
+	//The earliest program's 管理: the user ID given at the login, the credit points (kept over a
+	//redial), and where a transfer (T) or the account editor (A, then Y) has got to
+	vector<uint8_t> _userId;
+	uint32_t _credits = 100;
+	uint32_t _transferAmount = 0;
+	uint8_t _accountStep = 0;
+	uint8_t _accountField = 0;
 	bool _fetchPushes = false;
 	uint32_t _fetchId = 0;
 	uint32_t _fetchCycles = 0;
@@ -531,20 +544,20 @@ private:
 	//to an empty one: the name in columns 0-14, 4 columns from 16, 8 from 31, a description from 41 (16 bytes)
 	void SendForumList()
 	{
+		//The later 上网 programs' own list (网友天地, 163上网 2.1 and T03): V1.0 has none, the server sent it
 		static const char* forums[] = {
-			"\xD4\xA3\xD0\xCB\xC2\xDB\xCC\xB3",               //裕兴论坛
 			"\xB9\xE3\xB6\xF8\xB8\xE6\xD6\xAE",               //广而告之
 			"\xD0\xC2\xCA\xD6\xBC\xD3\xD3\xCD\xD5\xBE",       //新手加油站
 			"\xD3\xA2\xD3\xEF\xC9\xB3\xC1\xFA",               //英语沙龙
 			"\xB7\xC7\xB3\xA3\xD0\xA3\xD4\xB0",               //非常校园
 			"\xCF\xA6\xD1\xF4\xBA\xEC",                       //夕阳红
-			"\xCC\xE5\xD3\xFD",                               //体育
-			"\xD0\xC2\xB8\xC9\xCF\xDF",                       //新干线
+			"\xCC\xE5\xD3\xFD\xD0\xC2\xB8\xC9\xCF\xDF",       //体育新干线
 			"\xD3\xCE\xCF\xB7\xC3\xD4\xBE\xE3\xC0\xD6\xB2\xBF", //游戏迷俱乐部
 			"\xBD\xA1\xBF\xB5\xC0\xD6\xD4\xB0",               //健康乐园
 			"\xB9\xC9\xCA\xD0\xB7\xE7\xD4\xC6",               //股市风云
 			"\xCD\xF8\xC2\xE7\xD7\xF7\xBC\xD2",               //网络作家
 			"\xCC\xEC\xB5\xD8\xD0\xD0",                       //天地行
+			"\xD0\xA6\xC1\xD6\xB9\xE3\xBC\xC7",               //笑林广记
 		};
 		//The reader starts 128 bytes into what it took in: a heading of exactly that, then the dashes in one
 		//run (it skips '-' only, up to the line's end)
@@ -607,7 +620,12 @@ private:
 		} else {
 			Send((name + ": not found").c_str());
 		}
-		Send("\r\nCommand:~\x08");
+		//It ends the text 96 bytes before the end of what it kept ($BEEC: the end, less $60, gets a 0), so
+		//what came after a file up to the prompt's '~' was that long: the text's end shows nothing of it.
+		//Shorter, a page's end runs on into whatever the buffer held before (a short page's 0 even lands
+		//in front of the buffer)
+		string tail = "\r\n" + string(83, ' ') + "\r\nCommand:~";
+		Send((tail + "\x08").c_str());
 	}
 
 	//A path the program asks for, /p2u1/yux/<directory>/<name>, or else the page saying the host
@@ -909,6 +927,7 @@ private:
 			//for Esc - which leaves the host (see ReceiveBrowse)
 			_stage = Stage::Browse;
 			_browseInput = BrowseInput::Address;
+			_breakAddress = true;
 			_address.clear();
 			Send("\x1b[24;1H~~01");
 			return;
@@ -933,8 +952,12 @@ private:
 					_browseInput = BrowseInput::Keys;
 					string url(_address.begin(), _address.end());
 					_address.clear();
-					if(_earliest && SameName(url, "exit")) {
-						//Out of lynx and off the host, back to the menu system, whose prompt it waits for
+					bool breakAddress = _breakAddress;
+					_breakAddress = false;
+					if(_earliest && breakAddress && SameName(url, "exit")) {
+						//Out of lynx and off the host, back to the menu system, whose prompt it waits for.
+						//Only from the box after Ctrl-C: typed after g (地址) the program takes it for an
+						//address and waits for its page
 						_stage = Stage::Menu;
 						_wait = AnswerCycles;
 						Send("\r\nCommand:~\x08");
@@ -999,6 +1022,7 @@ private:
 
 			case 'g':
 				_browseInput = BrowseInput::Address;
+				_breakAddress = false;
 				_address.clear();
 				_wait = AnswerCycles;
 				Send("\x1b[24;1H~~07");
@@ -1309,7 +1333,9 @@ private:
 			Prompt();
 			return;
 		}
-		_internetStep = line == "2" ? 1 : 0;
+		//(Not a "2" that picks 软件下载's second library: the "1" that lists it would open the
+		//address line instead, and the program waits for the list for ever)
+		_internetStep = line == "2" && !_pickingDir && _confirmations == 0 ? 1 : 0;
 
 		//A download is "yes", the choices, then the path; 股市传真 answers one choice fewer
 		if(!line.empty() && line[0] == '/') {
@@ -1358,18 +1384,155 @@ private:
 		}
 	}
 
+	//The earliest program's 管理 ($D767). "A" shows the account: the program takes the text after the
+	//first two colons, less two characters, up to a CR - the user ID (15 bytes at $8010, the password
+	//next) and the credit points (9 bytes at $AE13, its code right after: a longer one, or a reply
+	//without the two lines, overwrites that code and jams the CPU).
+	//传信用点 sends T, the amount (a reply not ending in ':' has it asked again), the user ID (a reply
+	//not starting "TO" with a ':' 11th is an error, and it sends X) and Y or N (a reply starting "CO"
+	//with a ':' 10th is done). 修改口令 sends A, Y, a CR for each of 11 fields, the password and S.
+	enum AccountStep : uint8_t { AccountNone, AccountShown, AccountField, AccountSave, TransferAmount, TransferUser, TransferConfirm };
+
+	void SendWithPrompt(const string& text)
+	{
+		Send(("\r\n" + text + "\r\n\r\nCommand:~\x08").c_str());
+	}
+
+	string CreditsText()
+	{
+		return "You have " + std::to_string(_credits) + " credits.";
+	}
+
+	//False when the line is an ordinary command
+	bool RunAccount(const string& line)
+	{
+		uint8_t step = _accountStep;
+		_accountStep = AccountNone;
+		bool cancel = line == "X" || line == "x";
+		switch(step) {
+			case AccountShown:
+				if(line != "Y" && line != "y") {
+					return false;
+				}
+				_accountStep = AccountField;
+				_accountField = 1;
+				Send("\r\nChange your account. Enter keeps a field.\r\n\r\nField 1:~\x08");
+				return true;
+
+			case AccountField:
+				_accountStep = AccountField;
+				_accountField++;
+				if(_accountField <= 11) {
+					Send(("\r\nField " + std::to_string(_accountField) + ":~\x08").c_str());
+				} else if(_accountField == 12) {
+					Send("\r\nNew password:~\x08");
+				} else {
+					_accountStep = AccountSave;
+					Send("\r\nS to save, X to cancel:~\x08");
+				}
+				return true;
+
+			case AccountSave:
+				SendWithPrompt(line == "S" || line == "s" ? "Your account is saved." : "Your account is not changed.");
+				return true;
+
+			case TransferAmount: {
+				if(cancel) {
+					SendWithPrompt("No credits sent.");
+					return true;
+				}
+				uint32_t amount = 0;
+				bool valid = !line.empty() && line.size() <= 7;
+				for(char c : line) {
+					valid = valid && c >= '0' && c <= '9';
+					amount = valid ? amount * 10 + (uint32_t)(c - '0') : 0;
+				}
+				_accountStep = TransferAmount;
+				if(!valid || amount == 0 || amount > _credits) {
+					Send(("\r\n" + CreditsText() + " How many?~\x08").c_str());
+				} else {
+					_transferAmount = amount;
+					_accountStep = TransferUser;
+					Send("\r\nTo user ID:~\x08");
+				}
+				return true;
+			}
+
+			case TransferUser: {
+				string own(_userId.begin(), _userId.end());
+				if(cancel) {
+					SendWithPrompt("No credits sent.");
+				} else if(line.empty()) {
+					SendWithPrompt("Sorry, there is no such user.");
+				} else if(line.size() == own.size() && std::equal(line.begin(), line.end(), own.begin(), [](char a, char b) { return std::tolower((uint8_t)a) == std::tolower((uint8_t)b); })) {
+					SendWithPrompt("Sorry, you cannot send credits to yourself.");
+				} else {
+					_accountStep = TransferConfirm;
+					Send(("\r\nTO ACCOUNT: " + line + "\r\nCREDITS   : " + std::to_string(_transferAmount) + "\r\n\r\nIs this right (Y/N)?~\x08").c_str());
+				}
+				return true;
+			}
+
+			case TransferConfirm:
+				if(line == "Y" || line == "y") {
+					_credits -= std::min(_transferAmount, _credits);
+					SendWithPrompt("COMPLETED: " + std::to_string(_transferAmount) + " credits sent. " + CreditsText());
+				} else {
+					SendWithPrompt("Cancelled, no credits sent.");
+				}
+				return true;
+		}
+		return false;
+	}
+
 	void RunLine(const string& line)
 	{
 		_wait = AnswerCycles;
 		switch(_stage) {
 			case Stage::AccessUser:
+				//The earliest program shows it in 管理's 15-byte field, which the password follows
+				if(_earliest) {
+					_userId.assign(line.begin(), line.begin() + std::min<size_t>(line.size(), 14));
+				}
 				Send(_earliest ? "\r\nPassword:~\x08" : "Password:");
 				_stage = Stage::AccessPassword;
 				break;
 
 			//The earliest program's menu: "T <host>" goes on to the login, and it starts lynx itself
 			case Stage::Menu:
-				if(line.compare(0, 2, "T ") == 0) {
+				if(_accountStep != AccountNone && RunAccount(line)) {
+					break;
+				}
+				if(line == "A") {
+					string id(_userId.begin(), _userId.end());
+					_accountStep = AccountShown;
+					SendWithPrompt("User ID:  " + id + "\r\nCredits:  " + std::to_string(_credits));
+				} else if(line == "T") {
+					_accountStep = TransferAmount;
+					Send(("\r\n" + CreditsText() + " How many to send?~\x08").c_str());
+				} else if(line == "/#") {
+					//网上对话's 在线用户 ($AC1B): after a header line, one line a user - 6 characters of
+					//channel, 2 skipped, 14 of user ID - up to a blank line. Picking one copies the ID up
+					//to a space into zero page ($AD8F), so the field always has one; with no list at all
+					//that copy ran over the whole of zero page. The caller is the one user online
+					string id(_userId.begin(), _userId.begin() + std::min<size_t>(_userId.size(), 13));
+					Send(("\r\nChannel User ID\r\n  1     " + id + string(14 - id.size(), ' ') + "\r\n\r\nCommand:~\x08").c_str());
+				} else if(line.compare(0, 3, "/P ") == 0) {
+					//A message to a user ($8AE4): the program reads no answer, and one left unread would be
+					//taken for the reply to its next command. The caller is the only user, so one to
+					//themselves comes back as a call, a little later, while the 在线用户 list waits: the
+					//list polls for a '`' and a backspace ($CFDC), then $E1A3 takes the caller's ID up to a
+					//space and, after the next '`' and backspace, the message up to a blank line
+					size_t space = line.find(' ', 3);
+					string to = line.substr(3, space == string::npos ? string::npos : space - 3);
+					string text = space == string::npos ? "" : line.substr(space + 1);
+					string own(_userId.begin(), _userId.end());
+					if(!to.empty() && to.size() == own.size() && std::equal(to.begin(), to.end(), own.begin(), [](char a, char b) { return std::tolower((uint8_t)a) == std::tolower((uint8_t)b); })) {
+						string call = "`\x08" + own + " `\x08" + text + "\r\n\r\nCommand:~\x08";
+						_call.assign(call.begin(), call.end());
+						_callDelay = CallDelayCycles;
+					}
+				} else if(line.compare(0, 2, "T ") == 0) {
 					Send("\r\nlogin: ");
 					_stage = Stage::HostUser;
 				} else if(line.compare(0, 3, "LD ") == 0) {
@@ -1387,7 +1550,7 @@ private:
 				} else if(line == "F") {
 					//时空论坛: the forum's name after a ':' and a space, up to 16 bytes, then the prompt ($8B5F;
 					//without a name line it waits for its CR for ever)
-					Send("\r\nForum: \xD4\xA3\xD0\xCB\xC2\xDB\xCC\xB3\r\n\r\nCommand:~\x08");   //裕兴论坛
+					Send("\r\nForum: \xB9\xE3\xB6\xF8\xB8\xE6\xD6\xAE\r\n\r\nCommand:~\x08");   //广而告之, the first of the list
 				} else if(line == "RF") {
 					//读消息: its reader ($8545) takes a reply starting "Sorry" as no new messages
 					Send("\r\nSorry, there are no new messages.\r\n\r\nCommand:~\x08");
@@ -1487,6 +1650,9 @@ public:
 		_pageNext = false;
 		_homeDelay = 0;
 		_library = 16;
+		_accountStep = 0;
+		_call.clear();
+		_callDelay = 0;
 		_internetStep = 0;
 		_tinScreen = TinScreen::Groups;
 		_tinNumber.clear();
@@ -1515,6 +1681,11 @@ public:
 		}
 		if(_homeDelay && _outCount == 0 && --_homeDelay == 0) {
 			RequestPage(HomeAddress, true);
+		}
+		if(_callDelay && _outCount == 0 && --_callDelay == 0) {
+			string call(_call.begin(), _call.end());
+			_call.clear();
+			Send(call.c_str());
 		}
 		if(_fetching) {
 			if(!_requestSent) {
@@ -1606,11 +1777,12 @@ public:
 		SVArray(_line, MaxLine + 1); SV(_lineLength);
 		SV(_wait);
 		SV(_dir); SV(_pickingDir); SV(_confirmations); SV(_afterDownload); SV(_pageNext); SV(_pageMore); SV(_paging); SV(_pageSection); SV(_pageFile); SV(_pagePos); SV(_earliest); SV(_overPort); SV(_homeDelay); SV(_library);
+		SVVector(_userId); SV(_credits); SV(_transferAmount); SV(_accountStep); SV(_accountField);
 		SV(_sendSection); SV(_sendFile); SV(_sendPos); SV(_sendingData);
 		SV(_internetStep); SV(_tinScreen); SVVector(_tinNumber); SV(_tinForum);
 		SV(_mailNext); SV(_mailCurrent);
 		SVVector(_page); SVVector(_history); SV(_top); SV(_link);
-		SV(_browseInput); SVVector(_address);
+		SV(_browseInput); SVVector(_address); SV(_breakAddress); SVVector(_call); SV(_callDelay);
 		SV(_fetching); SV(_fetchPushes); SV(_fetchId); SV(_fetchCycles); SVVector(_fetchUrl);
 		if(!s.IsSaving()) {
 			ReadPage();
