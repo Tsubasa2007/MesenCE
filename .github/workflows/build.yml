@@ -175,8 +175,9 @@ jobs:
 
 
   macos:
-    # Skipped on forks: signing requires the MACOS_CERTIFICATE secret, which only exists upstream
-    if: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository) && github.repository == 'nesdev-org/MesenCE' }}
+    # Signed with the MACOS_CERTIFICATE secret where it exists (upstream); without it (forks) the app gets an ad-hoc
+    # signature, which Apple Silicon needs to run it at all
+    if: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository) }}
     strategy:
       matrix:
         compiler: [clang, clang_aot]
@@ -234,6 +235,12 @@ jobs:
           ENTITLEMENTS: UI/Mesen.entitlements
           SIGNING_IDENTITY: Mesen
         run: |
+          if [ -z "$CERT_DATA" ]; then
+            echo "[INFO] No signing certificate: ad-hoc signature"
+            codesign --force --deep --sign - "$APP_NAME"
+            codesign --verify --deep --verbose=2 "$APP_NAME"
+            exit 0
+          fi
           # Export certs
           echo "$CERT_DATA" | base64 --decode > /tmp/certs.p12
           # Create keychain
