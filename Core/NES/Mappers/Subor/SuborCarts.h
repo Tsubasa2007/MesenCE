@@ -20,9 +20,10 @@
 //The 18-pin expansion cards (数奇王) run inside these machines too, but they need the machine's
 //ROM - its boot code, the bytes they check and its label font - and no dump has the one they were
 //made for. So each comes as a 1MB mapper 178 image whose lower 512KB is a minimal host holding only
-//what the cards use from it - the boot code, the machine-check bytes, one routine, the label font -
-//with the card unmodified above it. They scan the same 10-row keyboard and bring their own mouse,
-//a PS/2 one (see Ps2Mouse).
+//what the cards use from it - the boot code they also leave through, the machine-check bytes, the
+//keyboard and mouse drivers and one other routine, an empty table for the voice-mouse card's spoken
+//phrases, the label font - with the card unmodified above it. They scan the same 10-row keyboard and
+//bring their own mouse, a PS/2 one (see Ps2Mouse).
 class SuborCarts
 {
 public:
@@ -50,11 +51,11 @@ public:
 	{
 		switch(prgCrc) {
 			case 0x5DD45CFA: //Kingwon learning cartridge (mapper 241)
-			case 0xCD394021: //multimedia card 1 in the minimal host
-			case 0x6EF93B82: //multimedia card 2 in the minimal host
-			case 0x2ED5867D: //multimedia card 4 in the minimal host
-			case 0xD65CC2BD: //Windows 98 practice card in the minimal host
-			case 0x037A35D5: //voice-mouse card in the minimal host
+			case 0x2D91EC4A: //multimedia card 1 in the minimal host
+			case 0x8E5197E9: //multimedia card 2 in the minimal host
+			case 0xCE7D2A16: //multimedia card 4 in the minimal host
+			case 0x36F46ED6: //Windows 98 practice card in the minimal host
+			case 0xE3D299BE: //voice-mouse card in the minimal host
 			case 0x8B23F1AA: //other makers' learning cartridges (mapper 241)
 			case 0x77E83AE2: //(mapper 178)
 			case 0x488482C0: //(mapper 241)
@@ -117,9 +118,9 @@ public:
 			case 0x8FA597F8: //typing and dictionary cartridge (mapper 241)
 			case 0x957ABE27: //Wubi typing and English cartridge (mapper 241)
 			case 0x903EADB8: //the first one in another maker's edition (mapper 241)
-			case 0xCD394021: //multimedia card 1 in the minimal host (mapper 178)
-			case 0x6EF93B82: //multimedia card 2 in the minimal host (mapper 178)
-			case 0x2ED5867D: //multimedia card 4 in the minimal host (mapper 178)
+			case 0x2D91EC4A: //multimedia card 1 in the minimal host (mapper 178)
+			case 0x8E5197E9: //multimedia card 2 in the minimal host (mapper 178)
+			case 0xCE7D2A16: //multimedia card 4 in the minimal host (mapper 178)
 				return true;
 
 			default:
@@ -148,9 +149,9 @@ public:
 	}
 
 	//Some cartridges wait for vblank in a loop the Dendy frame divides exactly - the karaoke one's song
-	//start and multimedia card 4's Windows 98 start-up lesson poll $2002 with their NMI off in an
-	//8-cycle loop, the Wubi one's text editor and the study card's menu (after leaving its editor) with
-	//their NMI on -
+	//start, multimedia card 4's Windows 98 start-up lesson and the Windows 98 practice card's
+	//Minesweeper poll $2002 with their NMI off in an 8-cycle loop, the Wubi one's text editor and the
+	//study card's menu (after leaving its editor) with their NMI on -
 	//so the read lands on the dot that suppresses the flag in every frame and they wait for ever. One
 	//more line before the NMI (313 lines, as the YuXing machines have) breaks the lock. Not measured
 	//on the hardware; PAL timing frees them too but lowers the music by about 6%.
@@ -158,7 +159,8 @@ public:
 	{
 		return prgCrc == 0x0A9808AE || prgCrc == 0x957ABE27 || //karaoke, Wubi typing
 			prgCrc == 0x9D91BF0F || //study card with the Family BASIC keyboard
-			prgCrc == 0x2ED5867D; //multimedia card 4 in the minimal host
+			prgCrc == 0xCE7D2A16 || //multimedia card 4 in the minimal host
+			prgCrc == 0x36F46ED6; //Windows 98 practice card in the minimal host
 	}
 
 	//The cartridges with the cut-down keyboard whose text editor reads its Alt modifier from row 1
@@ -261,11 +263,11 @@ public:
 			case 0x9EA48F04: //V12.0, Windows 2000 (mapper 241)
 			case 0x6058DB1C: //V15.0, Windows 2002 (mapper 177)
 			case 0x9B004BF8: //V15.0 V2, Windows 2005 (mapper 178)
-			case 0xCD394021: //expansion cards in the minimal host (mapper 178)
-			case 0x6EF93B82:
-			case 0x2ED5867D:
-			case 0xD65CC2BD:
-			case 0x037A35D5:
+			case 0x2D91EC4A: //expansion cards in the minimal host (mapper 178)
+			case 0x8E5197E9:
+			case 0xCE7D2A16:
+			case 0x36F46ED6:
+			case 0xE3D299BE:
 			//Single-subject learning cartridges: the same keyboard scan, and no other way in
 			case 0x0A9329B5: //puzzle cartridge, part A (mapper 241)
 			case 0x15058291: //puzzle cartridge, part B (mapper 241)
