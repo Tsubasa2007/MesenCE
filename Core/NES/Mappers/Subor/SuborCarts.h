@@ -17,9 +17,12 @@
 //is the cartridge's own 1MB followed by the card's. Nothing here depends on the card, so such an
 //image is known by its first 1MB, whichever card follows (see GetCartPrgCrc).
 //
-//The 18-pin expansion cards (数奇王) run inside these machines too, and four of them boot on their own
-//as 512KB mapper 178 images. They scan the same 10-row keyboard and bring their own mouse, a PS/2
-//one (see Ps2Mouse).
+//The 18-pin expansion cards (数奇王) run inside these machines too, but they need the machine's
+//ROM - its boot code, the bytes they check and its label font - and no dump has the one they were
+//made for. So each comes as a 1MB mapper 178 image whose lower 512KB is a minimal host holding only
+//what the cards use from it - the boot code, the machine-check bytes, one routine, the label font -
+//with the card unmodified above it. They scan the same 10-row keyboard and bring their own mouse,
+//a PS/2 one (see Ps2Mouse).
 class SuborCarts
 {
 public:
@@ -47,10 +50,11 @@ public:
 	{
 		switch(prgCrc) {
 			case 0x5DD45CFA: //Kingwon learning cartridge (mapper 241)
-			case 0x204D11ED: //multimedia card 1
-			case 0x4989118F: //multimedia card 2
-			case 0x4DC15B83: //multimedia card 4
-			case 0xE520960E: //Windows 98 practice card
+			case 0xCD394021: //multimedia card 1 in the minimal host
+			case 0x6EF93B82: //multimedia card 2 in the minimal host
+			case 0x2ED5867D: //multimedia card 4 in the minimal host
+			case 0xD65CC2BD: //Windows 98 practice card in the minimal host
+			case 0x037A35D5: //voice-mouse card in the minimal host
 			case 0x8B23F1AA: //other makers' learning cartridges (mapper 241)
 			case 0x77E83AE2: //(mapper 178)
 			case 0x488482C0: //(mapper 241)
@@ -113,9 +117,9 @@ public:
 			case 0x8FA597F8: //typing and dictionary cartridge (mapper 241)
 			case 0x957ABE27: //Wubi typing and English cartridge (mapper 241)
 			case 0x903EADB8: //the first one in another maker's edition (mapper 241)
-			case 0x204D11ED: //multimedia card 1 (mapper 178)
-			case 0x4989118F: //multimedia card 2 (mapper 178)
-			case 0x4DC15B83: //multimedia card 4 (mapper 178)
+			case 0xCD394021: //multimedia card 1 in the minimal host (mapper 178)
+			case 0x6EF93B82: //multimedia card 2 in the minimal host (mapper 178)
+			case 0x2ED5867D: //multimedia card 4 in the minimal host (mapper 178)
 				return true;
 
 			default:
@@ -154,7 +158,7 @@ public:
 	{
 		return prgCrc == 0x0A9808AE || prgCrc == 0x957ABE27 || //karaoke, Wubi typing
 			prgCrc == 0x9D91BF0F || //study card with the Family BASIC keyboard
-			prgCrc == 0x4DC15B83; //multimedia card 4
+			prgCrc == 0x2ED5867D; //multimedia card 4 in the minimal host
 	}
 
 	//The cartridges with the cut-down keyboard whose text editor reads its Alt modifier from row 1
@@ -257,10 +261,11 @@ public:
 			case 0x9EA48F04: //V12.0, Windows 2000 (mapper 241)
 			case 0x6058DB1C: //V15.0, Windows 2002 (mapper 177)
 			case 0x9B004BF8: //V15.0 V2, Windows 2005 (mapper 178)
-			case 0x204D11ED: //expansion cards on their own (mapper 178)
-			case 0x4989118F:
-			case 0x4DC15B83:
-			case 0xE520960E:
+			case 0xCD394021: //expansion cards in the minimal host (mapper 178)
+			case 0x6EF93B82:
+			case 0x2ED5867D:
+			case 0xD65CC2BD:
+			case 0x037A35D5:
 			//Single-subject learning cartridges: the same keyboard scan, and no other way in
 			case 0x0A9329B5: //puzzle cartridge, part A (mapper 241)
 			case 0x15058291: //puzzle cartridge, part B (mapper 241)
